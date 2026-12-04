@@ -27,12 +27,13 @@ Last updated: 2026-12-04 (Round 69). History of every decision: `LOG.md`. Rules 
 
 ## Run jobs from a list (run_case_v2.sh)
 
-`jobs.txt`, one job per line: `CASE PRS_ID FILE [LABEL]` (FILE in data/uploads/CASE/; LABEL, default the file type, names the input when a case has two files of one type):
+`jobs.txt`, one job per line: `CASE PRS_ID FILE [LABEL] [METHODS]` (FILE in data/uploads/CASE/; LABEL, default the file type, names the input when a case has two files of one type; METHODS, the methods for that job only, comma-separated, otherwise `--methods` or the default):
 ```
 case001 PGS003866 <the bed file name>
 case001 PGS003866 <the VCF file name>
 case001 PGS003867 <the bed file name>
 case001 PGS003867 <the VCF file name>
+case001 PGS003866 <the CRAM file name>  cram  FullAdj_Global,PGSC_EMP_NearestPop
 ```
 ```
 bash run_case_v2.sh --fill jobs.txt        # --fill = always fill 0/0 (WGS variant files); --nofill; default auto; --redo
