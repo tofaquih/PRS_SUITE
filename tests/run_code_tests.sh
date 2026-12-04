@@ -1013,8 +1013,8 @@ n_clean=$(ls -d $W/conc/inputs/input/clean_*/ 2>/dev/null | wc -l)
 if [[ $(cat $T/conc1.rc) == 0 && $(cat $T/conc2.rc) == 0 && $(cat $T/conc3.rc) == 0 ]] \
    && grep -q "waiting: another run" $T/conc1.log $T/conc2.log \
    && [[ $n_clean == 1 ]] \
-   && cmp -s <(python3 -c "import json;r=json.load(open('$R/conc/TOY000001/input/prs/prs_result.json'));print(r['tools']['plink2']['sets']['ALL']['person_raw_score'])") \
-             <(python3 -c "import json;r=json.load(open('$R/vcf37/TOY000001/input/prs/prs_result.json'));print(r['tools']['plink2']['sets']['ALL']['person_raw_score'])"); then
+   && cmp -s <(python3 -c "import json;r=json.load(open('$R/conc/TOY000001/input/prs/prs_result.json'));print(r['tools']['plink2']['methods']['FullAdj_Global']['person_raw_score'])") \
+             <(python3 -c "import json;r=json.load(open('$R/vcf37/TOY000001/input/prs/prs_result.json'));print(r['tools']['plink2']['methods']['FullAdj_Global']['person_raw_score'])"); then
   echo "PASS conc   3 runs at once on one input: all finished, one waited for the lock, one cleaning shared by both PRS, score = the run alone"
 else
   echo "FAIL conc   concurrent runs (logs: $T/conc1.log $T/conc2.log $T/conc3.log; cleanings: $n_clean)"; fail=1
