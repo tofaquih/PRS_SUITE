@@ -5,31 +5,31 @@
 # fraposa) and plink2. Each step copies the command of the pgsc_calc module named
 # next to it, with pgsc_calc's default settings (nextflow.config).
 #
-# Called by 12_score_prs.sh when METHOD=pgsc or both; it gets the person's genotypes
+# Called by 12_score_prs.sh when PGSC_EMP_NearestPop is in METHODS; it gets the person's genotypes
 # already prepared there (cleaned, and for variants-only input filled with 0/0 at the
 # score sites and the PCA reference sites).
 #
-# Usage: pgsc_method.sh OUT_DIR FINAL_DIR PERSON_VCF_GZ BUILD WEIGHT_FILE CASE ADJUST [QC_JSON]
+# Usage: pgsc_method.sh OUT_DIR FINAL_DIR PERSON_VCF_GZ BUILD WEIGHT_FILE CASE METHODS [QC_JSON]
 #   QC_JSON      the input's qc.json: copied into pgsc_result.json ("qc", Round 71)
-#   ADJUST       comma list of this method's adjustments (Round 63): pgsc_empirical
+#   METHODS      comma list of this script's methods (Round 74): PGSC_EMP_NearestPop
 #   OUT_DIR      intermediate files
 #   FINAL_DIR    results: pgsc_pgs.txt.gz, pgsc_popsimilarity.txt.gz, pgsc_info.json.gz,
 #                pgsc_result.json (the person's row), pgsc_scorefile.txt.gz (variants used),
 #                match_summary.tsv
 source "$(dirname "$0")/lib.sh"
-[[ $# -eq 7 || $# -eq 8 ]] || die "usage: pgsc_method.sh OUT_DIR FINAL_DIR PERSON_VCF_GZ BUILD WEIGHT_FILE CASE ADJUST [QC_JSON]"
-d=$1; final=$2; vcf=$3; build=$4; weights=$5; case_id=$6; adjust=$7; qc=${8:-}
+[[ $# -eq 7 || $# -eq 8 ]] || die "usage: pgsc_method.sh OUT_DIR FINAL_DIR PERSON_VCF_GZ BUILD WEIGHT_FILE CASE METHODS [QC_JSON]"
+d=$1; final=$2; vcf=$3; build=$4; weights=$5; case_id=$6; methods=$7; qc=${8:-}
 [[ -z $qc ]] || qc=$(cd "$(dirname "$qc")" && pwd)/$(basename "$qc")   # the script changes folder below
-# ADJUST values -> pgscatalog-ancestry-adjust's normalisation methods (-n)
+# METHODS -> pgscatalog-ancestry-adjust's normalisation methods (-n)
 norm=()
-IFS=, read -ra adj_list <<< "$adjust"
+IFS=, read -ra adj_list <<< "$methods"
 for a in "${adj_list[@]}"; do
   case $a in
-    pgsc_empirical) norm+=(empirical) ;;
-    *) die "PGS Catalog method: unknown adjustment '$a' (use pgsc_empirical)" ;;
+    PGSC_EMP_NearestPop) norm+=(empirical) ;;
+    *) die "PGS Catalog method: unknown method '$a' (use PGSC_EMP_NearestPop)" ;;
   esac
 done
-(( ${#norm[@]} )) || die "PGS Catalog method: no adjustment given (use pgsc_empirical)"
+(( ${#norm[@]} )) || die "PGS Catalog method: no method given (use PGSC_EMP_NearestPop)"
 need_file "$vcf" "person's genotypes for the PGS Catalog method"
 need_file "$weights" "weight file"
 refpop=$(build_var REFPOP "$build"); king=$(build_var REFPOP_KING "$build"); highld=$(build_var HIGH_LD "$build")
@@ -153,9 +153,9 @@ pl score_ref --extract reference_ALL_additive_0.scorefile.gz --read-freq ${build
   --out reference_ALL_additive_0
 
 # 8. aggregate (SCORE_AGGREGATE) and ancestry adjustment (ANCESTRY_ANALYSIS;
-#    RandomForest, 5 PCs for population comparison; -n = the ADJUST values, Round 63:
-#    pgsc_empirical = empirical, the closest population with no PC adjustment)
-pstep 8 "ancestry: closest population and adjustment (pgscatalog-ancestry-adjust)"
+#    RandomForest, 5 PCs for population comparison; -n from METHODS, Round 74:
+#    PGSC_EMP_NearestPop = empirical, the nearest population, no PC adjustment)
+pstep 8 "ancestry: nearest population and ranking (pgscatalog-ancestry-adjust)"
 pt aggregate pgscatalog-aggregate -s ${tid}_ALL_additive_0.sscore.zst reference_ALL_additive_0.sscore.zst \
   -o . -v --no-split --verify_variants
 mkdir -p ref_pcs target_pcs
@@ -253,7 +253,9 @@ for r in person:
         wz = W * z
         r["coverage_weighted"] = {"W": W, "z": wz, "percentile_z": 100 * 0.5 * (1 + math.erf(wz / math.sqrt(2))),
                                   "percentile_rank": weighted_rank(wz, r.get("IID"))}
-json.dump({"method": "PGS Catalog (pgsc_calc steps, no Nextflow)", "case": case, "person": person,
+json.dump({"method": "PGSC_EMP_NearestPop",
+           "method_description": "PGS Catalog (pgsc_calc steps, no Nextflow): empirical, ranked among the nearest population",
+           "case": case, "person": person,
            "coverage_weight": {"W": W, "weight_abs_measured": w_meas, "weight_abs_total": w_total,
                                "rule": "W = sum |weight| of matched variants with a called genotype / sum |weight| "
                                        "of every weight-file row; weighted z = W x Z_MostSimilarPop"},

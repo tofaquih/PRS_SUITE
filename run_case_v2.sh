@@ -33,18 +33,21 @@
 #              variant files, also those with a few 0/0 records)
 #   --nofill   never fill (FILL_HOM_REF=no)
 #              default: fill only when the file has no 0/0 at all (FILL_HOM_REF=auto)
-#   --method ours|pgsc|both   which PRS method (default ours):
-#              ours  our ALL/MID method (results in .../prs_fill/ etc.)
-#              pgsc  the PGS Catalog method: pgsc_calc's steps with PGS Catalog's tools
-#                    (matching, ancestry, PRS; results in .../pgsc_fill/ etc.)
-#              both  both, side by side
-#   --adjust LIST  which adjustment(s) to report, comma-separated, no spaces; the first
-#              is the main result (default own,pgsc_empirical):
-#              own             ours: each reference set fitted on its own people
-#              all             ours: one fit on ALL reference people, ranked within each set
-#              none            ours: no PC adjustment
-#              pgsc_empirical  PGS Catalog: closest population, no PC adjustment
-#              e.g. --adjust own,all,pgsc_empirical
+#   --methods LIST  which methods to run and report, comma-separated, no spaces; the
+#              first of ours is the main result (default
+#              FullAdj_Global,FullAdj_MiddleEast,PGSC_EMP_NearestPop):
+#              FullAdj_Global             PC adjustment fitted on all reference people,
+#                                         ranked among all of them
+#              FullAdj_MiddleEast         the same adjustment, ranked among the Middle
+#                                         East people
+#              Unadjusted_Global          no PC adjustment, ranked among all
+#              Unadjusted_MiddleEast      no PC adjustment, ranked among the Middle East people
+#              MidEastOnlyAdj_MiddleEast  PC adjustment fitted on the Middle East people
+#                                         only, ranked among them (testing only)
+#              PGSC_EMP_NearestPop        the PGS Catalog method: pgsc_calc's steps with
+#                                         PGS Catalog's tools, ranked among the person's
+#                                         nearest population (results in .../pgsc_fill/ etc.)
+#              e.g. --methods FullAdj_Global,Unadjusted_Global
 #   --redo     delete the job's earlier results and work files (that
 #              CASE/PRS_ID/LABEL, and the cleaning of that CASE/LABEL) and redo both steps.
 #              Not while another run uses the same input: it deletes the shared
@@ -74,10 +77,10 @@ while [[ $# -gt 0 ]]; do
     --nofill) fill=no; shift ;;
     --redo) redo=yes; shift ;;
     --as-me) user=(--user "$(id -u):$(id -g)"); shift ;;
-    --method) case ${2:-} in ours|pgsc|both) envs+=(-e METHOD="$2") ;; *) echo "--method needs ours, pgsc or both"; usage ;; esac; shift 2 ;;
-    --adjust) [[ ${2:-} =~ ^(own|all|none|pgsc_empirical)(,(own|all|none|pgsc_empirical))*$ ]] \
-                || { echo "--adjust needs a comma list (no spaces) of own, all, none, pgsc_empirical"; usage; }
-              envs+=(-e ADJUST="$2"); shift 2 ;;
+    --methods) m='(FullAdj_Global|FullAdj_MiddleEast|Unadjusted_Global|Unadjusted_MiddleEast|MidEastOnlyAdj_MiddleEast|PGSC_EMP_NearestPop)'
+               [[ ${2:-} =~ ^$m(,$m)*$ ]] || { echo "--methods needs a comma list (no spaces) of the method names below"; usage; }
+               envs+=(-e METHODS="$2"); shift 2 ;;
+    --method|--adjust) echo "$1 is replaced by --methods (Round 74)"; usage ;;
     -e) envs+=(-e "${2:-}"); shift 2 ;;
     -h|--help) usage ;;
     -*) echo "unknown option: $1"; usage ;;

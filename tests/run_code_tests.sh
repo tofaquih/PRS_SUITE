@@ -104,6 +104,9 @@ fi
 
 # weight files are found by name in $REF_DIR/prs_weights (TOY000001_hmPOS_GRCh37/38)
 export APP_DIR=$T/app REF_DIR=$T/fx CHROMS="21 22" PRS_ID=TOY000001
+# our methods only (the PGS Catalog method is tested on its own runs below): the main
+# result fitted on ALL, and MID's own fit, so both sets' fits are checked
+export METHODS=FullAdj_Global,MidEastOnlyAdj_MiddleEast
 # toy files are tiny: count every variants-only toy file as WGS unless its header says
 # exome (the WGS/exome check has its own tests below with the real thresholds)
 export SEQTYPE_WGS_MIN_VARIANTS=1 SEQTYPE_EXOME_MAX_VARIANTS=0
@@ -493,7 +496,7 @@ ok = True
 for run in ("prs_fill", "prs_nofill"):
     files = sorted(os.listdir(f"{R}/{run}")) if os.path.isdir(f"{R}/{run}") else []
     good = files == ["match_summary.csv", "pca_plot.png", "pca_plot.tsv", "prs_result.json",
-                     "reference_scores.tsv", "reference_scores_by_adjustment.tsv", "score_file.tsv"]
+                     "reference_scores_by_method.tsv", "score_file.tsv"]
     print(f"{'PASS' if good else 'FAIL'} vonly   results/{run}: {files}")
     ok &= good
 fill = json.load(open(f"{W}/prs_fill/fill_score.json"))
@@ -587,8 +590,8 @@ a = json.load(open(f"{R}/vo_homref/TOY000001/input/prs_fill/prs_result.json"))
 b = json.load(open(f"{R}/vonly/TOY000001/input/prs_fill/prs_result.json"))
 # same person after the fill: every score, z and percentile identical (the second run
 # used the PCA reference part made by the first)
-same = all(abs(a["tools"][t]["sets"][s][k] - b["tools"][t]["sets"][s][k]) < 1e-12
-           for t in a["tools"] for s in a["tools"][t]["sets"] for k in ("person_raw_score", "z", "percentile_rank"))
+same = all(abs(a["tools"][t]["methods"][m][k] - b["tools"][t]["methods"][m][k]) < 1e-12
+           for t in a["tools"] for m in a["tools"][t]["methods"] for k in ("person_raw_score", "z", "percentile_rank"))
 reused = "PCA reference part for GRCh38: reused" in open(f"{T}/prs_vo_homrefFILL_HOM_REF=yes.log").read()
 good = "prs" in auto_run and "prs_fill" in auto_run and same and reused
 print(f"{'PASS' if good else 'FAIL'} fill    file with one 0/0: auto -> prs, FILL_HOM_REF=yes -> prs_fill, same scores/z/percentiles "
@@ -652,8 +655,8 @@ for job, run, shift in (("vcf37", "prs", 0), ("plink38", "prs", SHIFT), ("missin
             r, a, dose = truth[(c, int(p) - shift)]
         tot += (dose if a1 == a else 2 - dose) * float(beta); n += 1
     hand = tot / (2 * n)
-    pl = res["tools"]["plink2"]["sets"]["ALL"]["person_raw_score"]
-    pr = res["tools"]["prsice2"]["sets"]["ALL"]["person_raw_score"]
+    pl = res["tools"]["plink2"]["methods"]["FullAdj_Global"]["person_raw_score"]
+    pr = res["tools"]["prsice2"]["methods"]["FullAdj_Global"]["person_raw_score"]
     good = abs(pl - hand) < 1e-6 and abs(pr - hand) < 1e-6 and all(res["tools_agree_on_person_raw_score"].values())
     extra = ""
     if job == "missing1":
@@ -683,8 +686,9 @@ ok &= n > 0 and amb > 0
 print(f"{'PASS' if ok else 'FAIL'} ambig  plink2 = PRSice-2 in all {n} PRS results; vonly fill uses {amb} A/T or C/G variants")
 sys.exit(0 if ok else 1)
 EOF
-# PC adjustment per set (Round 49): ALL fitted on ALL with 10 PCs, MID fitted on MID
-# with 5 PCs; checked by refitting from the work files with plain least squares
+# PC adjustment (Round 49, names Round 74): FullAdj_Global fitted on ALL with 10 PCs,
+# MidEastOnlyAdj_MiddleEast fitted on MID with 5 PCs; checked by refitting from the
+# work files with plain least squares
 python3 - "$T" <<'EOF' || fail=1
 import json, sys
 import numpy as np
@@ -699,7 +703,7 @@ pcs = {r["IID"]: [float(r[f"PC{i}_AVG"]) for i in range(1, 11)] for r in table(f
 person = table(f"{d}/proj_person.sscore")[0]
 ppcs = [float(person[f"PC{i}_AVG"]) for i in range(1, 11)]
 ok = True
-for s, k in (("ALL", 10), ("MID", 5)):
+for m, s, k in (("FullAdj_Global", "ALL", 10), ("MidEastOnlyAdj_MiddleEast", "MID", 5)):
     keep = [l.strip() for l in open(f"{d}/set_{s}.keep") if l.strip()]
     raw = {r["IID"]: float(r["SCORE1_AVG"]) for r in table(f"{d}/plink2_ref_{s}.sscore")}
     ids = [i for i in keep if i in raw and i in pcs]
@@ -709,16 +713,17 @@ for s, k in (("ALL", 10), ("MID", 5)):
     adj = y - X @ coef
     praw = float(table(f"{d}/plink2_person_{s}.sscore")[0]["SCORE1_AVG"])
     z = (praw - np.concatenate([[1.0], ppcs[:k]]) @ coef - adj.mean()) / adj.std(ddof=1)
-    r = res["tools"]["plink2"]["sets"][s]
-    good = (r["pc_regression"]["pcs"] == k and r["pc_regression"]["fitted_on"] == s
+    r = res["tools"]["plink2"]["methods"][m]
+    good = (r["ranked_among"] == s and r["pc_regression"]["pcs"] == k and r["pc_regression"]["fitted_on"] == s
             and r["pc_regression"]["n_people"] == len(ids) and abs(r["z"] - z) < 1e-9)
-    print(f"{'PASS' if good else 'FAIL'} adjust  {s}: fitted on {s} ({len(ids)} people), {k} PCs, z {r['z']:.6f} vs refit {z:.6f}")
+    print(f"{'PASS' if good else 'FAIL'} adjust  {m}: fitted on {s} ({len(ids)} people), {k} PCs, z {r['z']:.6f} vs refit {z:.6f}")
     ok &= good
 sys.exit(0 if ok else 1)
 EOF
-# ADJUST (Round 63): adjustments all, none, own in one run, "all" the main one; each
-# checked by recomputing it from the work files; the PCA plot table and picture
-prs vcf37 ADJUST=all,none,own RUN_TAG=adj
+# METHODS (Round 74): our five methods in one run, the first the main one; each checked
+# by recomputing it from the work files; the PCA plot table and picture
+ALL5=FullAdj_MiddleEast,FullAdj_Global,Unadjusted_Global,Unadjusted_MiddleEast,MidEastOnlyAdj_MiddleEast
+prs vcf37 METHODS=$ALL5 RUN_TAG=adj
 python3 - "$T" <<'EOF' || fail=1
 import json, sys
 import numpy as np
@@ -738,23 +743,29 @@ praw = {s: float(table(f"{d}/plink2_person_{s}.sscore")[0]["SCORE1_AVG"]) for s 
 keep = {s: [l.strip() for l in open(f"{d}/set_{s}.keep") if l.strip()] for s in ("ALL", "MID")}
 def z_of(p, ref):
     ref = np.array(ref); return (p - ref.mean()) / ref.std(ddof=1)
-ok = res["adjustments_reported"] == ["all", "none", "own"]
+ok = res["methods_reported"] == ["FullAdj_MiddleEast", "FullAdj_Global", "Unadjusted_Global",
+                                  "Unadjusted_MiddleEast", "MidEastOnlyAdj_MiddleEast"] and res["main_method"] == "FullAdj_MiddleEast"
+ok &= sorted(res["tools"]["plink2"]["methods"]) == sorted(res["methods_reported"])
 ids_all = [i for i in keep["ALL"] if i in raw["ALL"] and i in pcs]
 X = lambda ids: np.column_stack([np.ones(len(ids)), np.array([pcs[i][:10] for i in ids])])
 coef = np.linalg.lstsq(X(ids_all), np.array([raw["ALL"][i] for i in ids_all]), rcond=None)[0]
 adj_all = lambda i: raw["ALL"][i] - np.concatenate([[1.0], pcs[i][:10]]) @ coef
 p_all = praw["ALL"] - np.concatenate([[1.0], ppcs[:10]]) @ coef
-for s in ("ALL", "MID"):
-    a = res["tools"]["plink2"]["sets"][s]
+M = res["tools"]["plink2"]["methods"]
+for s, place in (("ALL", "Global"), ("MID", "MiddleEast")):
     ids = [i for i in keep[s] if i in raw[s] and i in pcs]
     z_all = z_of(p_all, [adj_all(i) for i in ids])
     z_none = z_of(praw[s], [raw[s][i] for i in ids])
-    z_own = base["tools"]["plink2"]["sets"][s]["z"]
-    good = (abs(a["adjustments"]["all"]["z"] - z_all) < 1e-9 and abs(a["adjustments"]["none"]["z"] - z_none) < 1e-9
-            and abs(a["adjustments"]["own"]["z"] - z_own) < 1e-9 and a["adjustment"] == "all" and a["z"] == a["adjustments"]["all"]["z"])
-    print(f"{'PASS' if good else 'FAIL'} adjust  {s}: all z {a['adjustments']['all']['z']:.4f} (recomputed {z_all:.4f}), "
-          f"none {a['adjustments']['none']['z']:.4f} ({z_none:.4f}), own {a['adjustments']['own']['z']:.4f} (default run {z_own:.4f})")
+    fa, un = M[f"FullAdj_{place}"], M[f"Unadjusted_{place}"]
+    good = (abs(fa["z"] - z_all) < 1e-9 and abs(un["z"] - z_none) < 1e-9 and fa["ranked_among"] == s == un["ranked_among"]
+            and fa["pc_regression"]["fitted_on"] == "ALL" and un["pc_regression"] is None)
+    print(f"{'PASS' if good else 'FAIL'} method  FullAdj_{place} z {fa['z']:.4f} (recomputed {z_all:.4f}), "
+          f"Unadjusted_{place} z {un['z']:.4f} ({z_none:.4f})")
     ok &= good
+z_own = base["tools"]["plink2"]["methods"]["MidEastOnlyAdj_MiddleEast"]["z"]
+good = abs(M["MidEastOnlyAdj_MiddleEast"]["z"] - z_own) < 1e-9 and abs(M["FullAdj_Global"]["z"] - base["tools"]["plink2"]["methods"]["FullAdj_Global"]["z"]) < 1e-9
+print(f"{'PASS' if good else 'FAIL'} method  MidEastOnlyAdj_MiddleEast and FullAdj_Global = the default run's")
+ok &= good
 plot = table(f"{f}/pca_plot.tsv")
 png = open(f"{f}/pca_plot.png", "rb").read(8)
 good = (len(plot) == len(pcs) + 1 and plot[-1]["who"] == "person" and png == b"\x89PNG\r\n\x1a\n"
@@ -764,9 +775,12 @@ print(f"{'PASS' if good else 'FAIL'} plot    pca_plot.tsv: {len(plot) - 1} refer
 ok &= bool(good)
 sys.exit(0 if ok else 1)
 EOF
-expect_stop adjust_bad "ADJUST: unknown value" env ADJUST=own,bogus bash $P/12_score_prs.sh vcf37 input
-expect_stop adjust_pgsc "nothing for the PGS Catalog method" env METHOD=pgsc ADJUST=own bash $P/12_score_prs.sh vcf37 input
-expect_stop adjust_ours "nothing for our method" env METHOD=ours ADJUST=pgsc_empirical bash $P/12_score_prs.sh vcf37 input
+expect_stop methods_bad "METHODS: unknown method 'bogus'" env METHODS=FullAdj_Global,bogus bash $P/12_score_prs.sh vcf37 input
+expect_stop methods_twice "METHODS: 'FullAdj_Global' is listed twice" env METHODS=FullAdj_Global,FullAdj_Global bash $P/12_score_prs.sh vcf37 input
+expect_stop methods_empty "METHODS is empty" env METHODS= bash $P/12_score_prs.sh vcf37 input
+expect_stop methods_set "method FullAdj_MiddleEast needs the reference set MID" env METHODS=FullAdj_MiddleEast REFPOP_SETS=ALL bash $P/12_score_prs.sh vcf37 input
+expect_stop method_old "METHOD and ADJUST are replaced by METHODS" env METHOD=ours bash $P/12_score_prs.sh vcf37 input
+expect_stop adjust_old "METHOD and ADJUST are replaced by METHODS" env ADJUST=own bash $P/12_score_prs.sh vcf37 input
 # RUN_TAG: a second result next to the first; the first is kept
 prs vcf37 RUN_TAG=tagged
 if [[ -s $R/vcf37/TOY000001/input/prs/prs_result.json && -s $R/vcf37/TOY000001/input/prs_tagged/prs_result.json ]]; then
@@ -776,24 +790,25 @@ else
 fi
 # PGS Catalog method (Round 54): pgsc_calc's steps with PGS Catalog's tools
 # (toy files match few score variants, so no minimum overlap here)
-prs vcf38 METHOD=both PGSC_MIN_OVERLAP=0 RUN_TAG=pg
-prs vonly METHOD=both PGSC_MIN_OVERLAP=0 RUN_TAG=pg
-# METHOD=pgsc: only the PGS Catalog result is redone; our earlier result is kept as it was
+BOTH=FullAdj_Global,MidEastOnlyAdj_MiddleEast,PGSC_EMP_NearestPop
+prs vcf38 METHODS=$BOTH PGSC_MIN_OVERLAP=0 RUN_TAG=pg
+prs vonly METHODS=$BOTH PGSC_MIN_OVERLAP=0 RUN_TAG=pg
+# only PGSC_EMP_NearestPop: only the PGS Catalog result is redone; our earlier result is kept as it was
 before=$(md5sum < $R/vcf38/TOY000001/input/prs_pg/prs_result.json)
-prs vcf38 METHOD=pgsc PGSC_MIN_OVERLAP=0 RUN_TAG=pg
+prs vcf38 METHODS=PGSC_EMP_NearestPop PGSC_MIN_OVERLAP=0 RUN_TAG=pg
 if [[ $(md5sum < $R/vcf38/TOY000001/input/prs_pg/prs_result.json) == "$before" && -s $R/vcf38/TOY000001/input/pgsc_pg/pgsc_result.json ]] \
-   && ! grep -q "PRS done" "$T/prs_vcf38METHOD=pgsc PGSC_MIN_OVERLAP=0 RUN_TAG=pg.log"; then
-  echo "PASS method METHOD=pgsc: PGS Catalog result written, our method not run, our earlier result kept"
+   && ! grep -q "PRS done" "$T/prs_vcf38METHODS=PGSC_EMP_NearestPop PGSC_MIN_OVERLAP=0 RUN_TAG=pg.log" \
+   && [[ $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["method"])' $R/vcf38/TOY000001/input/pgsc_pg/pgsc_result.json) == PGSC_EMP_NearestPop ]]; then
+  echo "PASS method METHODS=PGSC_EMP_NearestPop: PGS Catalog result written (named so), our methods not run, our earlier result kept"
 else
-  echo "FAIL method METHOD=pgsc"; fail=1
+  echo "FAIL method METHODS=PGSC_EMP_NearestPop"; fail=1
 fi
-expect_stop method_bad "METHOD must be ours, pgsc or both" env METHOD=mine bash $P/12_score_prs.sh vcf38 input
 # rows with no single other allele (other_allele blank, two inferred options), like the
 # 2,351 in PGS003866: the PGS Catalog method must match them (no_oa) and give the same score
 zcat $T/fx/prs_weights/TOY000001_hmPOS_GRCh38.txt.gz | awk 'BEGIN {FS = OFS = "\t"} /^#/ || /^rsID/ {print; next}
   {n++; if (n <= 60) {io = ($5 == "A" ? "C/G" : "A/T"); $5 = ""; $11 = io} print}' | gzip > $T/noOA_hmPOS_GRCh38.txt.gz
 PGSC_MIN_OVERLAP=0 bash $P/pgsc_method.sh $T/pgsc_noOA $T/pgsc_noOA_final $(cdir vcf38)/genotypes.pre_imputation.vcf.gz \
-  GRCh38 $T/noOA_hmPOS_GRCh38.txt.gz vcf38 pgsc_empirical > $T/pgsc_noOA.log 2>&1 || { echo "FAIL pgsc   no-other-allele run (log: $T/pgsc_noOA.log)"; fail=1; }
+  GRCh38 $T/noOA_hmPOS_GRCh38.txt.gz vcf38 PGSC_EMP_NearestPop > $T/pgsc_noOA.log 2>&1 || { echo "FAIL pgsc   no-other-allele run (log: $T/pgsc_noOA.log)"; fail=1; }
 python3 - "$T" <<'EOF' || fail=1
 import json, sys
 T = sys.argv[1]
@@ -837,7 +852,7 @@ for job, full, noa in (("vcf38", "prs_pg", "prs"), ("vonly", "prs_fill", "prs_fi
     try:
         a = json.load(open(f"{R}/{job}/TOY000001/input/{full}/prs_result.json"))
         b = json.load(open(f"{R}/{job}/NOOA000001/input/{noa}/prs_result.json"))
-        sa, sb = (x["tools"]["plink2"]["sets"]["ALL"]["person_raw_score"] for x in (a, b))
+        sa, sb = (x["tools"]["plink2"]["methods"]["FullAdj_Global"]["person_raw_score"] for x in (a, b))
         na, nb = a["variants"]["selection"]["used"], b["variants"]["selection"]["used"]
         good = sa == sb and na == nb and all(b["tools_agree_on_person_raw_score"].values())
         print(f"{'PASS' if good else 'FAIL'} noOA   ours {job}: 60 rows without other allele: {nb} variants, score {sb} vs full file {na}, {sa}")
@@ -868,8 +883,8 @@ import json, sys
 T = sys.argv[1]
 a = json.load(open(f"{T}/app/data/results/plink38/TOY000001/input/prs/prs_result.json"))
 b = json.load(open(f"{T}/app/data/results/plink38/mycustom/input/prs/prs_result.json"))
-same = all(abs(a["tools"][t]["sets"][s][k] - b["tools"][t]["sets"][s][k]) < 1e-9
-           for t in a["tools"] for s in a["tools"][t]["sets"] for k in ("person_raw_score", "z", "percentile_rank"))
+same = all(abs(a["tools"][t]["methods"][m][k] - b["tools"][t]["methods"][m][k]) < 1e-9
+           for t in a["tools"] for m in a["tools"][t]["methods"] for k in ("person_raw_score", "z", "percentile_rank"))
 same &= a["variants"]["used"] == b["variants"]["used"]
 print(f"{'PASS' if same else 'FAIL'} custom  non-PGS weight file (CHR BP A1 A2 BETA, spaces) = PGS-format file "
       f"({b['variants']['used']} variants, file {b['prs']['weight_file']})")
@@ -1033,7 +1048,7 @@ expect_stop qc_stop "sample QC flags (QC_ACTION=stop)" env QC_MAX_MISSING=0 QC_A
 awk '/^#/ || (++n % 10)' $X/person_array_GRCh37.vcf > $D/w90.vcf
 awk '/^#/ || /^chr21\t/' $X/person_array_GRCh37.vcf > $D/w21.vcf
 run w90 -- $D/w90.vcf
-prs w90 METHOD=both PGSC_MIN_OVERLAP=0
+prs w90 METHODS=FullAdj_Global,MidEastOnlyAdj_MiddleEast,PGSC_EMP_NearestPop PGSC_MIN_OVERLAP=0
 run w21 -- $D/w21.vcf
 prs w21
 python3 - "$R" "$W" <<'EOF' || fail=1
@@ -1050,18 +1065,17 @@ for job in ("vcf37", "w90", "w21"):
     w = res["coverage_weight"]["W"]; ws[job] = w
     good = abs(w - meas / tot) < 1e-9
     ref = {}
-    for r in csv.DictReader(open(f"{R}/{job}/TOY000001/input/prs/reference_scores_by_adjustment.tsv"), delimiter="\t"):
-        ref.setdefault((r["tool"], r["set"], r["adjustment"]), []).append(float(r["adjusted_score"]))
+    for r in csv.DictReader(open(f"{R}/{job}/TOY000001/input/prs/reference_scores_by_method.tsv"), delimiter="\t"):
+        ref.setdefault((r["tool"], r["method"]), []).append(float(r["adjusted_score"]))
     for tool, t in res["tools"].items():
-        for s, e in t["sets"].items():
-            for adj, a in e["adjustments"].items():
-                cw = a["coverage_weighted"]
-                zs = [(x - a["reference_adjusted_mean"]) / a["reference_adjusted_sd"] for x in ref[(tool, s, adj)]]
-                rank = 100 * sum(z < cw["z"] for z in zs) / len(zs)
-                good &= abs(cw["z"] - w * a["z"]) < 1e-12 and abs(cw["percentile_rank"] - rank) < 1e-9 and cw["W"] == w
+        for m, a in t["methods"].items():
+            cw = a["coverage_weighted"]
+            zs = [(x - a["reference_adjusted_mean"]) / a["reference_adjusted_sd"] for x in ref[(tool, m)]]
+            rank = 100 * sum(z < cw["z"] for z in zs) / len(zs)
+            good &= abs(cw["z"] - w * a["z"]) < 1e-12 and abs(cw["percentile_rank"] - rank) < 1e-9 and cw["W"] == w
     ok &= good
     print(f"{'PASS' if good else 'FAIL'} weight {job}: W {w:.4f} (hand {meas / tot:.4f}); weighted z = W x z and "
-          f"weighted percentile from the reference z-scores, every tool, set and adjustment")
+          f"weighted percentile from the reference z-scores, every tool and method")
 good = ws["vcf37"] > ws["w90"] > ws["w21"] > 0
 print(f"{'PASS' if good else 'FAIL'} weight W falls with the weight measured: all {ws['vcf37']:.3f} > 90% {ws['w90']:.3f} > chr21 only {ws['w21']:.3f}")
 ok &= good

@@ -18,18 +18,28 @@ step() {
   log "[$bar] step $n/$t  $*"
 }
 
-# ADJUST (config.sh) checked and split: adjust_values METHOD_PART prints the values of
-# one method (ours: own/all/none; pgsc: pgsc_empirical), comma-separated, in the given order
-adjust_values() {
-  local want=$1 v out=() IFS=,
-  for v in $ADJUST; do
-    case $v in
-      own|all|none)    [[ $want == ours ]] && out+=("$v") ;;
-      pgsc_empirical)  [[ $want == pgsc ]] && out+=("$v") ;;
-      *) die "ADJUST: unknown value '$v' (use own, all, none, pgsc_empirical; comma-separated)" ;;
+# METHODS (config.sh, Round 74) checked and split. Sets two globals:
+#   ours_methods  our method's names in METHODS, comma-separated, in the given order
+#   run_pgsc      yes if PGSC_EMP_NearestPop is in METHODS
+# The settings METHOD and ADJUST (before Round 74) are refused with the new name.
+OUR_METHODS="FullAdj_Global FullAdj_MiddleEast Unadjusted_Global Unadjusted_MiddleEast MidEastOnlyAdj_MiddleEast"
+ALL_METHODS="$OUR_METHODS PGSC_EMP_NearestPop"
+parse_methods() {
+  [[ -z ${METHOD:-} && -z ${ADJUST:-} ]] \
+    || die "METHOD and ADJUST are replaced by METHODS (Round 74), e.g. METHODS=FullAdj_Global,FullAdj_MiddleEast,PGSC_EMP_NearestPop"
+  local v out=() seen=" " IFS=,
+  run_pgsc=no
+  [[ -n $METHODS ]] || die "METHODS is empty (use one or more of: ${ALL_METHODS// /, })"
+  for v in $METHODS; do
+    [[ $seen == *" $v "* ]] && die "METHODS: '$v' is listed twice"
+    seen+="$v "
+    case " $OUR_METHODS " in
+      *" $v "*) out+=("$v") ;;
+      *) [[ $v == PGSC_EMP_NearestPop ]] && run_pgsc=yes \
+           || die "METHODS: unknown method '$v' (use one or more of: ${ALL_METHODS// /, }; comma-separated)" ;;
     esac
   done
-  echo "${out[*]}"
+  ours_methods="${out[*]}"
 }
 
 # Index a bgzipped VCF (overwrite existing index).

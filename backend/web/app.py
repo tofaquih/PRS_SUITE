@@ -1,7 +1,8 @@
 """Results viewer: a small web page that reads data/results/ and shows the PRS
 results of a case, one row/tile per scored input and run, for every method that
-was run (ours: each reference set with each PC adjustment; the PGS Catalog
-method), with the variants used, left out and filled.
+was run (METHODS, Round 74: FullAdj_Global, FullAdj_MiddleEast, Unadjusted_*,
+MidEastOnlyAdj_MiddleEast, PGSC_EMP_NearestPop), with the variants used, left out
+and filled. Results made before Round 74 are shown under the new method names.
 
 Read-only: it never writes or runs anything.
 
@@ -11,7 +12,7 @@ Setting: RESULTS_ROOT (default /app/data/results).
 
 Folder layout it reads (written by the pipeline):
     RESULTS_ROOT/CASE/PRS_ID/LABEL/              input_info.json, coverage_report.json, prs_info.json, qc.json
-    RESULTS_ROOT/CASE/PRS_ID/LABEL/prsSUFFIX/    ours: prs_result.json, reference_scores_by_adjustment.tsv
+    RESULTS_ROOT/CASE/PRS_ID/LABEL/prsSUFFIX/    ours: prs_result.json, reference_scores_by_method.tsv
     RESULTS_ROOT/CASE/PRS_ID/LABEL/pgscSUFFIX/   PGS Catalog: pgsc_result.json, pgsc_pgs.txt.gz,
                                                  pgsc_popsimilarity.txt.gz, pgsc_info.json.gz,
                                                  match_summary.csv, pgsc_scorefile.txt.gz, fill_pgsc.json
@@ -65,6 +66,37 @@ def num(x):
         return float(x)
     except (TypeError, ValueError):
         return None
+
+
+# results made before Round 74: (reference set, adjustment) -> method name. Before Round 63
+# a result had one adjustment per set, "own" (no "adjustments"); ALL with its own fit is
+# the same as FullAdj_Global (both fitted on ALL).
+OLD_METHOD = {("ALL", "all"): "FullAdj_Global", ("MID", "all"): "FullAdj_MiddleEast",
+              ("ALL", "none"): "Unadjusted_Global", ("MID", "none"): "Unadjusted_MiddleEast",
+              ("MID", "own"): "MidEastOnlyAdj_MiddleEast", ("ALL", "own"): "FullAdj_Global"}
+ORDER = ("all", "none", "own")   # ALL·all wins over ALL·own for FullAdj_Global
+
+
+def upgrade(res):
+    """prs_result.json made before Round 74 (tools -> sets -> adjustments) in the
+    Round 74 form (tools -> methods; methods_reported)."""
+    if not res or any("methods" in t for t in (res.get("tools") or {}).values()):
+        return res
+    names = []
+    for tool, t in (res.get("tools") or {}).items():
+        methods = {}
+        for s, e in (t.get("sets") or {}).items():
+            adjs = e.get("adjustments") or {"own": e}
+            for adj in sorted(adjs, key=ORDER.index):
+                m = OLD_METHOD.get((s, adj))
+                if m and m not in methods:
+                    methods[m] = {"ranked_among": s, "reference_people": e.get("reference_people"),
+                                  "person_raw_score": adjs[adj].get("person_raw_score", e.get("person_raw_score")),
+                                  **{k: v for k, v in adjs[adj].items() if k != "person_raw_score"}}
+        t["methods"] = methods
+        names = names or list(methods)
+    res["methods_reported"] = names
+    return res
 
 
 def pgsc_summary(d):
@@ -144,7 +176,7 @@ def case_runs(case: str):
                 if m:
                     runs.setdefault(m.group(2), {})[m.group(1)] = run
             for suffix, r in sorted(runs.items()):
-                ours = read_json(ld / r["prs"] / "prs_result.json") if "prs" in r else None
+                ours = upgrade(read_json(ld / r["prs"] / "prs_result.json")) if "prs" in r else None
                 pgsc = pgsc_summary(ld / r["pgsc"]) if "pgsc" in r else None
                 if ours is None and pgsc is None:
                     continue
@@ -157,19 +189,31 @@ def case_runs(case: str):
 
 @app.get("/api/refscores/{case}/{prs}/{label}/{run}")
 def refscores(case: str, prs: str, label: str, run: str):
-    """Ours: the reference people's PC-adjusted scores, by tool, adjustment and set.
-    Results made before Round 63 have no adjustment column: those come as "main"."""
+    """Ours: the reference people's adjusted scores, by tool and method. Older results
+    (by set and adjustment, before Round 74) come under the new method names."""
     d = folder(case, prs, label, run)
+    out = {}
+    f = d / "reference_scores_by_method.tsv"
+    if f.is_file():
+        with open(f) as fh:
+            for r in csv.DictReader(fh, delimiter="\t"):
+                out.setdefault(r["tool"], {}).setdefault(r["method"], []).append(float(r["adjusted_score"]))
+        return out
     f = d / "reference_scores_by_adjustment.tsv"
     if not f.is_file():
-        f = d / "reference_scores.tsv"
+        f = d / "reference_scores.tsv"   # before Round 63: one adjustment per set, "own"
     if not f.is_file():
         raise HTTPException(404, "no reference scores")
-    out = {}
+    old = {}
     with open(f) as fh:
         for r in csv.DictReader(fh, delimiter="\t"):
-            out.setdefault(r["tool"], {}).setdefault(r.get("adjustment", "main"), {}) \
-               .setdefault(r["set"], []).append(float(r["adjusted_score"]))
+            old.setdefault(r["tool"], {}).setdefault((r["set"], r.get("adjustment", "own")), []) \
+               .append(float(r["adjusted_score"]))
+    for tool, by in old.items():
+        for key in sorted(by, key=lambda k: ORDER.index(k[1])):
+            m = OLD_METHOD.get(key)
+            if m and m not in out.setdefault(tool, {}):
+                out[tool][m] = by[key]
     return out
 
 

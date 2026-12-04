@@ -24,23 +24,23 @@ def main(case, prs=None):
         print(f"\n{case} / {prs_dir.name}: {info.get('trait_reported', '')}  ({info.get('weight_file', '')})")
         for tool in ("plink2", "prsice2"):
             print(f"\n  {tool}")
-            head = f"  {'input/run':22} {'variants':>8} {'raw score':>11}"
-            sets = ("ALL", "MID")
-            for s in sets:
-                head += f" | {s + ' pct z':>9} {s + ' pct rank':>12} {'band z / rank':>22}"
-            print(head)
+            print(f"  {'input/run':22} {'method':26} {'variants':>8} {'raw score':>11} {'z':>6} {'pct z':>6} "
+                  f"{'pct rank':>8} {'band z / rank':>22} {'W':>5} {'wt z':>6} {'wt rank':>7}")
             for f in runs:
                 r = json.load(open(f))
-                t = r["tools"][tool]["sets"]
-                line = f"  {f.parents[1].name + '/' + f.parent.name:22} {r['variants']['used']:>8} {t['ALL']['person_raw_score']:>11.3e}"
-                for s in sets:
-                    x = t.get(s)
-                    if x:
-                        bands = f"{x['band_z']} / {x['band_rank']}" + (" !" if x["bands_disagree"] else "")
-                        line += f" | {x['percentile_z']:>9.1f} {x['percentile_rank']:>12.1f} {bands:>22}"
-                print(line)
-        print("\n  ! = z and rank give different bands")
-
+                t = r["tools"][tool].get("methods")
+                if t is None:
+                    print(f"  {f.parents[1].name + '/' + f.parent.name:22} (made before Round 74: rerun it)")
+                    continue
+                for m in r["methods_reported"]:
+                    x = t[m]
+                    bands = f"{x['band_z']} / {x['band_rank']}" + (" !" if x["bands_disagree"] else "")
+                    cw = x.get("coverage_weighted") or {}
+                    w = (f"{cw['W']:>5.3f} {cw['z']:>+6.2f} {cw['percentile_rank']:>7.1f}" if cw else "")
+                    print(f"  {f.parents[1].name + '/' + f.parent.name:22} {m:26} {r['variants']['used']:>8} "
+                          f"{x['person_raw_score']:>11.3e} {x['z']:>+6.2f} {x['percentile_z']:>6.1f} "
+                          f"{x['percentile_rank']:>8.1f} {bands:>22} {w}")
+        print("\n  ! = z and rank give different bands; W = weight measured, wt = coverage-weighted")
 
 if __name__ == "__main__":
     if len(sys.argv) not in (2, 3):

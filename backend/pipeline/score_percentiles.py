@@ -2,14 +2,17 @@
 """PC adjustment, percentiles and risk bands for one person (step 8 of 12_score_prs.sh).
 
 Raw scores: per tool (plink2, PRSice-2) and reference set, calculated with the set's
-own allele frequencies (for missing genotypes). Then, per adjustment asked for
-(ADJUST, Round 63; the first one is the main result):
-  own   raw ~ intercept + PC1..PCk fitted on the set's own reference people, k per set
-        from PCS_PER_SET, e.g. "ALL=10 MID=5" (user decision, Round 49)
-  all   one fit on the ALL set's people (k = PCS_PER_SET of ALL), with the raw scores
-        calculated with ALL's frequencies; the person is then ranked against the set's
-        people on that same adjusted score (the method before Round 49)
-  none  no PC adjustment: the raw score ranked against the set's people
+own allele frequencies (for missing genotypes). Then, per method asked for (METHODS,
+Round 74, user decision; the first one is the main result):
+  FullAdj_Global             raw ~ intercept + PC1..PCk fitted on ALL's people (k =
+                             PCS_PER_SET of ALL, raw scores with ALL's frequencies);
+                             the person ranked among ALL's people
+  FullAdj_MiddleEast         the same adjustment (fitted on ALL), the person ranked
+                             among the Middle East people (MID)
+  Unadjusted_Global          no PC adjustment: the raw score ranked among ALL
+  Unadjusted_MiddleEast      no PC adjustment: the raw score ranked among MID
+  MidEastOnlyAdj_MiddleEast  fitted on MID's own people (k = PCS_PER_SET of MID),
+                             ranked among MID; for testing only
 then, for each:
   adjusted score = raw score - predicted score (person and reference people)
   z = (person adjusted - reference mean) / reference SD  (SD with n-1)
@@ -19,7 +22,7 @@ then, for each:
     very low  <= 10      low  > 10 to <= 20      normal  > 20 to < 80
     high      >= 80 to < 90                      very high  >= 90
   (a percentile exactly on a cutoff goes to the more extreme band)
-Coverage-weighted result (Round 73, user decision), for every set and adjustment:
+Coverage-weighted result (Round 73, user decision), for every method:
   W = sum |weight| of the variants scored with a called genotype / sum |weight| of
       every row of the weight file (score_used_counts.json; 1 = every variant measured)
   weighted z = W x z, so a person with part of the score measured is pulled toward
@@ -29,11 +32,9 @@ Coverage-weighted result (Round 73, user decision), for every set and adjustment
                              the weighted z; bands as above
 
 Writes, into --dir:
-  prs_result.json      per tool and set: the main adjustment's values (as before Round 63,
-                       read by the web page and compare_results.py), "adjustment" (its
-                       name) and "adjustments" (every one asked for)
-  reference_scores.tsv tool set IID raw_score adjusted_score (main adjustment)
-  reference_scores_by_adjustment.tsv  tool set adjustment IID raw_score adjusted_score
+  prs_result.json      "methods_reported" (in order; the first = "main_method"), and per
+                       tool, "methods": per method its set, adjustment and values
+  reference_scores_by_method.tsv  tool method IID raw_score adjusted_score
   pca_plot.tsv         who IID population PC1..PCn (reference people and the person)
 """
 import argparse
@@ -46,7 +47,17 @@ import numpy as np
 
 BANDS = [  # (name, lower percentile, upper percentile); see band()
     ("very low", 0, 10), ("low", 10, 20), ("normal", 20, 80), ("high", 80, 90), ("very high", 90, 100)]
-ADJUSTMENTS = ("own", "all", "none")
+# method -> (ranking set, adjustment): "all" = fitted on ALL, "own" = fitted on the
+# ranking set's own people, "none" = no PC adjustment
+METHODS = {"FullAdj_Global": ("ALL", "all"), "FullAdj_MiddleEast": ("MID", "all"),
+           "Unadjusted_Global": ("ALL", "none"), "Unadjusted_MiddleEast": ("MID", "none"),
+           "MidEastOnlyAdj_MiddleEast": ("MID", "own")}
+DESCRIPTIONS = {
+    "FullAdj_Global": "PC adjustment fitted on all reference people; ranked among all reference people",
+    "FullAdj_MiddleEast": "PC adjustment fitted on all reference people; ranked among the Middle East people",
+    "Unadjusted_Global": "no PC adjustment; ranked among all reference people",
+    "Unadjusted_MiddleEast": "no PC adjustment; ranked among the Middle East people",
+    "MidEastOnlyAdj_MiddleEast": "PC adjustment fitted on the Middle East people only; ranked among them (testing only)"}
 # plink2 writes scores with 6 significant digits: two tools agree when they differ by
 # less than that rounding (relative 1e-5; Round 63, was an absolute 1e-6)
 AGREE_REL = 1e-5
@@ -112,7 +123,7 @@ def main():
     ap.add_argument("--n-pcs", type=int, required=True, help="PCs computed by the PCA")
     ap.add_argument("--prs-info", required=True, help="prs_info.json")
     ap.add_argument("--pcs-per-set", required=True, help='e.g. "ALL=10 MID=5"')
-    ap.add_argument("--adjust", required=True, help="comma list of own, all, none (first = main)")
+    ap.add_argument("--methods", required=True, help="comma list of " + ", ".join(METHODS) + " (first = main)")
     ap.add_argument("--psam", required=True, help="reference panel .psam (population labels)")
     ap.add_argument("--label-column", required=True, help="population column of the .psam")
     ap.add_argument("--sets", required=True, nargs="+", help="reference sets, e.g. ALL MID")
@@ -120,12 +131,15 @@ def main():
     a = ap.parse_args()
     d, n_pcs, sets = a.dir, a.n_pcs, a.sets
 
-    adjust = [x for x in a.adjust.split(",") if x]
-    bad = [x for x in adjust if x not in ADJUSTMENTS]
-    if not adjust or bad:
-        sys.exit(f"--adjust '{a.adjust}': use one or more of {', '.join(ADJUSTMENTS)}")
-    if "all" in adjust and "ALL" not in sets:
-        sys.exit("adjustment 'all' needs the reference set ALL (REFPOP_SETS)")
+    methods = [x for x in a.methods.split(",") if x]
+    bad = [x for x in methods if x not in METHODS]
+    if not methods or bad or len(set(methods)) != len(methods):
+        sys.exit(f"--methods '{a.methods}': use one or more of {', '.join(METHODS)}, each once")
+    for m in methods:
+        s, adj = METHODS[m]
+        for need in {s, "ALL" if adj == "all" else s}:
+            if need not in sets:
+                sys.exit(f"method {m} needs the reference set {need} (REFPOP_SETS)")
     k_pcs = dict(x.split("=") for x in a.pcs_per_set.split())
     for s in sets:
         if s not in k_pcs or not 1 <= int(k_pcs[s]) <= n_pcs:
@@ -167,44 +181,30 @@ def main():
     counts = json.load(open(f"{d}/score_used_counts.json"))
     W = counts.get("coverage_weight_W")
     result = {"tools": {}}
-    by_adj = []   # (tool, set, adjustment, IID, raw, adjusted)
+    by_method = []   # (tool, method, IID, raw, adjusted)
     for tool in raw:
-        tool_res = {"sets": {}}
-        all_fit = fit(tool, "ALL") if "all" in adjust else None
-        for s in sets:
+        tool_res = {"methods": {}}
+        all_fit = fit(tool, "ALL") if any(METHODS[m][1] == "all" for m in methods) else None
+        for m in methods:
+            s, adj = METHODS[m]
             iids = [i for i in keep[s] if i in raw[tool][s]["ref"] and i in ref_pcs]
-            entry = {"reference_people": len(iids), "person_raw_score": raw[tool][s]["person"], "adjustments": {}}
-            for adj in adjust:
-                if adj == "own":
-                    coef, r2, fit_iids, k = fit(tool, s)
-                    ref_raw = np.array([raw[tool][s]["ref"][i] for i in iids])
-                    ref_adj = ref_raw - np.array([predict(coef, k, np.array(ref_pcs[i])) for i in iids])
-                    p_raw = raw[tool][s]["person"]
-                    p_adj = p_raw - predict(coef, k, person_pcs)
-                    reg = {"fitted_on": s, "pcs": k, "n_people": len(fit_iids), "r2_score_on_pcs": r2,
-                           "coefficients": [float(c) for c in coef]}
-                elif adj == "all":
-                    coef, r2, fit_iids, k = all_fit
-                    ref_raw = np.array([raw[tool]["ALL"]["ref"][i] for i in iids])   # ALL frequencies
-                    ref_adj = ref_raw - np.array([predict(coef, k, np.array(ref_pcs[i])) for i in iids])
-                    p_raw = raw[tool]["ALL"]["person"]
-                    p_adj = p_raw - predict(coef, k, person_pcs)
-                    reg = {"fitted_on": "ALL", "pcs": k, "n_people": len(fit_iids), "r2_score_on_pcs": r2,
-                           "coefficients": [float(c) for c in coef]}
-                else:   # none
-                    ref_raw = np.array([raw[tool][s]["ref"][i] for i in iids])
-                    ref_adj = ref_raw
-                    p_raw = raw[tool][s]["person"]
-                    p_adj = p_raw
-                    reg = None
-                entry["adjustments"][adj] = {"person_raw_score": p_raw, "pc_regression": reg,
-                                             **placement(p_adj, ref_adj, W)}
-                by_adj += [(tool, s, adj, i, r, x) for i, r, x in zip(iids, ref_raw, ref_adj)]
-            main_adj = adjust[0]
-            m = entry["adjustments"][main_adj]
-            entry.update({"adjustment": main_adj, "pc_regression": m["pc_regression"],
-                          **{k: v for k, v in m.items() if k not in ("person_raw_score", "pc_regression")}})
-            tool_res["sets"][s] = entry
+            if adj == "none":
+                ref_raw = np.array([raw[tool][s]["ref"][i] for i in iids])
+                ref_adj, p_raw = ref_raw, raw[tool][s]["person"]
+                p_adj, reg = p_raw, None
+            else:
+                fs = "ALL" if adj == "all" else s   # the set fitted on; its frequencies for the raw score
+                coef, r2, fit_iids, k = all_fit if adj == "all" else fit(tool, s)
+                ref_raw = np.array([raw[tool][fs]["ref"][i] for i in iids])
+                ref_adj = ref_raw - np.array([predict(coef, k, np.array(ref_pcs[i])) for i in iids])
+                p_raw = raw[tool][fs]["person"]
+                p_adj = p_raw - predict(coef, k, person_pcs)
+                reg = {"fitted_on": fs, "pcs": k, "n_people": len(fit_iids), "r2_score_on_pcs": r2,
+                       "coefficients": [float(c) for c in coef]}
+            tool_res["methods"][m] = {"description": DESCRIPTIONS[m], "ranked_among": s,
+                                      "reference_people": len(iids), "person_raw_score": p_raw,
+                                      "pc_regression": reg, **placement(p_adj, ref_adj, W)}
+            by_method += [(tool, m, i, r, x) for i, r, x in zip(iids, ref_raw, ref_adj)]
         result["tools"][tool] = tool_res
 
     n_weight = sum(1 for _ in open(a.variants)) - 1
@@ -232,8 +232,8 @@ def main():
         notes.append(f"0/0 fill: input judged {sc['type']} ({sc['variant_records']} variant records; "
                      f"header says: {sc['header_says']}); filled {where}.")
 
-    # where the person sits against each set on the PCs (outside its range: the set's own
-    # fit extrapolates, LOG Round 62)
+    # where the person sits against each set on the PCs (outside the range of the people
+    # a PC adjustment was fitted on: it extrapolates there, LOG Round 62)
     labels = {r["IID"]: r.get(a.label_column, "") for r in read_table(a.psam)}
     pc_position = {}
     for s in sets:
@@ -243,16 +243,19 @@ def main():
         pc_position[s] = {"pcs_checked": k, "outside_the_sets_range_on": outside,
                           "sd_from_set_mean": [round(float((person_pcs[j] - m[:, j].mean()) / m[:, j].std(ddof=1)), 2)
                                                for j in range(k)]}
-        if outside and "own" in adjust:
-            notes.append(f"Set {s}: the person is outside the range of its reference people on "
-                         f"{', '.join(outside)}; adjustment 'own' for {s} extrapolates there.")
+        fitted = [m for m in methods if METHODS[m][1] != "none"
+                  and ("ALL" if METHODS[m][1] == "all" else METHODS[m][0]) == s]
+        if outside and fitted:
+            notes.append(f"The person is outside the range of the {s} reference people on {', '.join(outside)}; "
+                         f"the PC adjustment fitted on {s} ({', '.join(fitted)}) extrapolates there.")
 
-    pl = {s: result["tools"]["plink2"]["sets"][s]["person_raw_score"] for s in sets}
-    pr = {s: result["tools"]["prsice2"]["sets"][s]["person_raw_score"] for s in sets}
+    pl = {s: raw["plink2"][s]["person"] for s in sets}
+    pr = {s: raw["prsice2"][s]["person"] for s in sets}
     result = {
         "run": run,
         "prs": json.load(open(a.prs_info)),
-        "adjustments_reported": adjust,
+        "methods_reported": methods,
+        "main_method": methods[0],
         **result,
         "input_fill": fill,
         "qc": qc,
@@ -273,14 +276,10 @@ def main():
     }
     json.dump(result, open(f"{d}/prs_result.json", "w"), indent=2)
 
-    main_adj = adjust[0]
-    with open(f"{d}/reference_scores.tsv", "w") as fm, open(f"{d}/reference_scores_by_adjustment.tsv", "w") as fa:
-        fm.write("tool\tset\tIID\traw_score\tadjusted_score\n")
-        fa.write("tool\tset\tadjustment\tIID\traw_score\tadjusted_score\n")
-        for tool, s, adj, i, r, x in by_adj:
-            fa.write(f"{tool}\t{s}\t{adj}\t{i}\t{r}\t{x}\n")
-            if adj == main_adj:
-                fm.write(f"{tool}\t{s}\t{i}\t{r}\t{x}\n")
+    with open(f"{d}/reference_scores_by_method.tsv", "w") as fa:
+        fa.write("tool\tmethod\tIID\traw_score\tadjusted_score\n")
+        for tool, m, i, r, x in by_method:
+            fa.write(f"{tool}\t{m}\t{i}\t{r}\t{x}\n")
 
     with open(f"{d}/pca_plot.tsv", "w") as fh:
         fh.write("who\tIID\tpopulation\t" + "\t".join(f"PC{i}" for i in range(1, n_pcs + 1)) + "\n")
@@ -289,15 +288,15 @@ def main():
         fh.write("person\tperson\tperson\t" + "\t".join(str(float(x)) for x in person_pcs) + "\n")
 
     # a short summary on the screen (plink2; PRSice-2 must agree); everything is in prs_result.json
-    for s in sets:
-        for adj in adjust:
-            r = result["tools"]["plink2"]["sets"][s]["adjustments"][adj]
-            print(f"  {s:4} {adj:5} z {r['z']:+.2f}  percentile {r['percentile_rank']:5.1f} (rank) "
-                  f"{r['percentile_z']:5.1f} (z)  band {r['band_rank']}", file=sys.stderr)
-            cw = r.get("coverage_weighted")
-            if cw:
-                print(f"  {s:4} {adj:5} weighted (W {cw['W']:.3f}): z {cw['z']:+.2f}  percentile "
-                      f"{cw['percentile_rank']:5.1f} (rank)  band {cw['band_rank']}", file=sys.stderr)
+    w = max(len(m) for m in methods)
+    for m in methods:
+        r = result["tools"]["plink2"]["methods"][m]
+        print(f"  {m:{w}}  z {r['z']:+.2f}  percentile {r['percentile_rank']:5.1f} (rank) "
+              f"{r['percentile_z']:5.1f} (z)  band {r['band_rank']}", file=sys.stderr)
+        cw = r.get("coverage_weighted")
+        if cw:
+            print(f"  {m:{w}}  weighted (W {cw['W']:.3f}): z {cw['z']:+.2f}  percentile "
+                  f"{cw['percentile_rank']:5.1f} (rank)  band {cw['band_rank']}", file=sys.stderr)
     ok = all(result["tools_agree_on_person_raw_score"].values())
     print(f"  PRSice-2 = plink2 on the raw score: {'yes' if ok else 'NO'}", file=sys.stderr)
     for n in notes:

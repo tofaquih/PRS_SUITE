@@ -23,7 +23,8 @@
 #     is compared with its own reference scores
 #   - PCA: unrelated reference people only, pgsc_calc settings, 10 PCs;
 #     person and reference people placed on the PCs by plink2 projection
-#   - adjustment: each set fitted on its own people (ALL: 10 PCs, MID: 5; PCS_PER_SET, Round 49)
+#   - methods (METHODS, Round 74): PC adjustment fitted on ALL (10 PCs, PCS_PER_SET), or
+#     none, ranked among ALL (Global) or the Middle East people (MiddleEast)
 #   - percentile by z-score (normal curve) and by rank; a band for each
 #   - variants-only input (one person, no 0/0 anywhere, e.g. a WGS variant file):
 #     score and PCA sites missing from the file are filled as 0/0, genome-wide,
@@ -79,15 +80,19 @@ need_file "$refpop.pgen" "$build reference population (.pgen/.pvar.zst/.psam)"
 need_file "$king" "$build reference population related-people list (king.cutoff.out.id)"
 need_file "$highld" "$build high-LD region list (reference/pca/)"
 log "PRS $PRS_ID for case $case_id, label $name ($build), genotypes: $([[ $vcf == "$pre" ]] && echo "the cleaned file" || echo "the file given")"
-case $METHOD in ours|pgsc|both) ;; *) die "METHOD must be ours, pgsc or both (got '$METHOD')" ;; esac
-# adjustments to report (ADJUST, Round 63): each method that runs needs one of its own
-ours_adj=$(adjust_values ours); pgsc_adj=$(adjust_values pgsc)
-[[ $METHOD == pgsc || -n $ours_adj ]] || die "ADJUST='$ADJUST' has nothing for our method: add own, all or none"
-[[ $METHOD == ours || -n $pgsc_adj ]] || die "ADJUST='$ADJUST' has nothing for the PGS Catalog method: add pgsc_empirical"
-# progress: steps 1-2 always, 3-8 our method, the last one the PGS Catalog method
-n_steps=2; [[ $METHOD != pgsc ]] && n_steps=$((n_steps + 6)); [[ $METHOD != ours ]] && n_steps=$((n_steps + 1))
+# methods to run and report (METHODS, Round 74)
+parse_methods
+for m in ${ours_methods//,/ }; do   # Global ranks in ALL, MiddleEast in MID; FullAdj_ fits on ALL
+  need_sets=$([[ $m == *_Global || $m == FullAdj_* ]] && echo ALL)" "$([[ $m == *_MiddleEast ]] && echo MID)
+  for s in $need_sets; do
+    [[ " $REFPOP_SETS " == *" $s "* ]] || die "method $m needs the reference set $s in REFPOP_SETS (now '$REFPOP_SETS')"
+  done
+done
+ours=$([[ -n $ours_methods ]] && echo yes || echo no)
+# progress: steps 1-2 always, 3-8 our methods, the last one the PGS Catalog method
+n_steps=2; [[ $ours == yes ]] && n_steps=$((n_steps + 6)); [[ $run_pgsc == yes ]] && n_steps=$((n_steps + 1))
 k=0; next_step() { k=$((k + 1)); step "$k" "$n_steps" "$@"; }
-log "method: $METHOD; adjustments: ${ours_adj:-}${ours_adj:+ (ours)}${ours_adj:+${pgsc_adj:+, }}${pgsc_adj:-}${pgsc_adj:+ (PGS Catalog)}"
+log "methods: $METHODS"
 
 run_plink() {  # run_plink LOGNAME args...  (keeps plink2's output, shows it on failure)
   local logname=$1; shift
@@ -158,7 +163,7 @@ if [[ -n $RUN_TAG ]]; then   # a second result next to the first, e.g. prs_fill_
 fi
 out="$work/$run"; final="$RESULTS_ROOT/$case_id/$PRS_ID/$name/$run"
 rm -rf "$out"; mkdir -p "$out"
-if [[ $METHOD != pgsc ]]; then rm -rf "$final"; mkdir -p "$final"; fi   # METHOD=pgsc keeps our earlier result
+if [[ $ours == yes ]]; then rm -rf "$final"; mkdir -p "$final"; fi   # only the PGS Catalog method: our earlier result is kept
 log "variants-only input (no 0/0 in the file): $variants_only; fill 0/0: $fill (FILL_HOM_REF=$FILL_HOM_REF)"
 python3 - "$out/run_info.json" "$case_id" "$PRS_ID" "$name" "$run" "$build" "$variants_only" "$FILL_HOM_REF" "$fill" \
   "$seq_type" "$seq_count" "$seq_header" "$seq_lines" "$capture" <<'EOF'
@@ -226,8 +231,8 @@ if [[ ! -s "$pall.pgen" ]]; then
 fi
 unlock "$pall.lock"
 
-# ===== our method (METHOD=ours or both): steps 3b-8 =====
-if [[ $METHOD != pgsc ]]; then
+# ===== our methods (any of them in METHODS): steps 3b-8 =====
+if [[ $ours == yes ]]; then
 # the person's genotypes to score: only the score positions
 next_step "the person's genotypes at the score sites$([[ $fill == yes ]] && echo ", missing ones filled 0/0")"
 if [[ $vcf == "$pre" ]]; then
@@ -272,7 +277,7 @@ rm -f "$out"/ref_cad_split.{pgen,pvar,psam}
 #    strand), limited with --filter_IDs to the person's variants the reference has
 #    (a missing genotype is kept and scored with the set's allele frequency, as
 #    pgsc_calc does, Round 61). --min_overlap 0: our method never stopped on low
-#    overlap (PGSC_MIN_OVERLAP is for METHOD=pgsc).
+#    overlap (PGSC_MIN_OVERLAP is for the PGS Catalog method).
 #    score_file.tsv = SNP A1 A2 BETA P (A2 = the person's other allele) for both tools.
 comm -12 <(sort "$out/person_ids.txt") <(cut -f2 "$out/ref_cad.bim" | sort) > "$out/match_filter_ids.txt"
 next_step "matching the weights to the person's variants (pgscatalog-match)"
@@ -429,23 +434,24 @@ else
   for f in $keep_pca proj_person.sscore; do cp "$pcp/$f" "$out/"; done
 fi
 
-# 8. adjustment(s), z-score and rank percentiles, bands, summary; PCA plot (Round 63)
-next_step "adjustment ($ours_adj), percentiles, bands; PCA plot"
+# 8. our methods (adjustment, ranking set), z-score and rank percentiles, bands,
+#    summary; PCA plot (Round 74)
+next_step "methods ${ours_methods//,/, }: percentiles, bands; PCA plot"
 python3 "$P/score_percentiles.py" --dir "$out" --variants "$variants" --n-pcs "$PCA_N" \
-  --prs-info "$res/prs_info.json" --pcs-per-set "$PCS_PER_SET" --adjust "$ours_adj" \
+  --prs-info "$res/prs_info.json" --pcs-per-set "$PCS_PER_SET" --methods "${ours_methods// /,}" \
   --psam "$refpop.psam" --label-column "$REFPOP_LABEL_COLUMN" --sets $REFPOP_SETS --qc "$res/qc.json"
 python3 "$P/pca_plot.py" "$out/pca_plot.tsv" "$out/pca_plot.png" "$PRS_ID $case_id $name" \
   || die "the PCA plot could not be drawn (pca_plot.py, matplotlib)"
-cp "$out/prs_result.json" "$out/reference_scores.tsv" "$out/reference_scores_by_adjustment.tsv" \
+cp "$out/prs_result.json" "$out/reference_scores_by_method.tsv" \
   "$out/score_file.tsv" "$out/match_summary.csv" "$out/pca_plot.tsv" "$out/pca_plot.png" "$final/"
 log "PRS done: $final/prs_result.json"
 fi   # ===== end of our method =====
 
-# 9. PGS Catalog method (METHOD=pgsc or both, Round 54): pgsc_calc's steps with PGS
+# 9. PGS Catalog method (PGSC_EMP_NearestPop in METHODS; Round 54): pgsc_calc's steps with PGS
 #    Catalog's tools (pgsc_method.sh), on the same prepared genotypes. With the fill:
 #    the person's records at the score sites and the PCA reference sites, missing ones
 #    filled 0/0 (same rule as above: WGS check, CAPTURE_BED, original input).
-if [[ $METHOD != ours ]]; then
+if [[ $run_pgsc == yes ]]; then
   next_step "PGS Catalog method (pgsc_calc's steps; its own progress lines follow)"
   wf=$(json_get "$res/weight_files.json" "$build")
   [[ -n $wf ]] || die "PGS Catalog method: no $PRS_ID weight file for $build in $WEIGHTS_DIR (it does not lift positions)"
@@ -463,6 +469,6 @@ if [[ $METHOD != ours ]]; then
       "$out/fill_pgsc.json" "$original" "${capbed[@]}"
     pvcf="$out/pgsc_input.vcf.gz"
   fi
-  bash "$P/pgsc_method.sh" "$pout" "$pfinal" "$pvcf" "$build" "$wf" "$case_id" "$pgsc_adj" "$res/qc.json"
+  bash "$P/pgsc_method.sh" "$pout" "$pfinal" "$pvcf" "$build" "$wf" "$case_id" PGSC_EMP_NearestPop "$res/qc.json"
   if [[ -s "$out/fill_pgsc.json" ]]; then cp "$out/fill_pgsc.json" "$pfinal/"; fi
 fi

@@ -67,8 +67,8 @@ export COL_CHR COL_POS COL_EFFECT COL_OTHER COL_WEIGHT
 : "${HIGH_LD_GRCh37:=$REF_DIR/pca/high-LD-regions-hg19-GRCh37.txt}"
 : "${HIGH_LD_GRCh38:=$REF_DIR/pca/high-LD-regions-hg38-GRCh38.txt}"
 : "${PCA_N:=10}"
-# PC adjustment per reference set (user decision, Round 49): each set's regression
-# is fitted on that set's own people, with this many PCs (at most PCA_N).
+# PCs in the PC adjustment fitted on a set's people (at most PCA_N; Round 49): ALL's
+# number for FullAdj_* (fitted on ALL), MID's for MidEastOnlyAdj_MiddleEast.
 : "${PCS_PER_SET:=ALL=10 MID=5}"
 # Optional name added to the result folder (prs_fill -> prs_fill_RUN_TAG), so a
 # rerun does not replace earlier results. Empty = no tag.
@@ -84,19 +84,23 @@ export COL_CHR COL_POS COL_EFFECT COL_OTHER COL_WEIGHT
 # fetched by checksum (htslib REF_PATH) from CRAM_REF_PATH and kept in CRAM_REF_CACHE.
 : "${CRAM_REF_PATH:=https://www.ebi.ac.uk/ena/cram/md5/%s}"
 : "${CRAM_REF_CACHE:=$REF_DIR/cram_ref_cache}"
-# Which PRS method (Round 54): ours (ALL/MID, per-set PC fits), pgsc (pgsc_calc's
-# steps with PGS Catalog's tools, pgsc_method.sh, from the image's own conda envs), both
-: "${METHOD:=ours}"
-# Which adjustment(s) to report (Round 63), a comma list, the first one is the main
-# result (the web page and compare_results.py show it); every one listed is in
-# prs_result.json / pgsc_result.json:
-#   own             ours: each reference set fitted on its own people (PCS_PER_SET PCs)
-#   all             ours: one fit on ALL reference people, then ranked within each set
-#   none            ours: no PC adjustment (raw score ranked within each set)
-#   pgsc_empirical  PGS Catalog: the person's closest population, no PC adjustment
-# A method that runs needs at least one of its own values (ours: own/all/none;
-# pgsc: pgsc_empirical); values of a method that does not run are ignored.
-: "${ADJUST:=own,pgsc_empirical}"
+# Which PRS methods to run and report (Round 74, user decision), a comma list, no
+# spaces. The first of our methods listed is the main result of ours (the web page
+# and compare_results.py show it first). Every one listed is in prs_result.json
+# ("methods") or pgsc_result.json.
+#   FullAdj_Global            ours: PC adjustment fitted on ALL reference people
+#                             (PCS_PER_SET of ALL), ranked among ALL
+#   FullAdj_MiddleEast        ours: the same adjustment (fitted on ALL), ranked among
+#                             the Middle East people (MID)
+#   Unadjusted_Global         ours: no PC adjustment, ranked among ALL
+#   Unadjusted_MiddleEast     ours: no PC adjustment, ranked among MID
+#   MidEastOnlyAdj_MiddleEast ours: PC adjustment fitted on MID's own people
+#                             (PCS_PER_SET of MID), ranked among MID; for testing only
+#   PGSC_EMP_NearestPop       the PGS Catalog method (pgsc_calc's steps with PGS
+#                             Catalog's tools, pgsc_method.sh): empirical, ranked among
+#                             the person's nearest population, no PC adjustment
+# Global needs the reference set ALL, MiddleEast the set MID (REFPOP_SETS).
+: "${METHODS:=FullAdj_Global,FullAdj_MiddleEast,PGSC_EMP_NearestPop}"
 : "${PGSC_BIN:=/opt/conda/envs/pgscatalog/bin}"
 export PGSC_BIN   # read by prepare_score_sites.py (pgscatalog-format)
 : "${FRAPOSA_BIN:=/opt/conda/envs/fraposa/bin}"

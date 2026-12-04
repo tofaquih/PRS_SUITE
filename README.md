@@ -37,10 +37,20 @@ case001 PGS003867 <the VCF file name>
 ```
 bash run_case_v2.sh --fill jobs.txt        # --fill = always fill 0/0 (WGS variant files); --nofill; default auto; --redo
 bash run_case_v2.sh --fill -e RUN_TAG=mid5 jobs.txt   # results to prs_fill_mid5/, earlier prs_fill/ kept
-bash run_case_v2.sh --fill --method both jobs.txt   # ours + the PGS Catalog method (pgsc_calc steps, no Nextflow) -> pgsc_fill/; --method pgsc = only theirs
-bash run_case_v2.sh --fill --method both --adjust own,all,pgsc_empirical jobs.txt   # adjustments to report, first = main (default own,pgsc_empirical)
+bash run_case_v2.sh --fill --methods FullAdj_Global,Unadjusted_Global jobs.txt   # methods to run and report (below), first = main
 bash run_case_v2.sh --as-me --fill jobs.txt   # containers run as you: files in data/ are yours, not root's
 ```
+Methods (`--methods` / `METHODS`, Round 74; comma list, no spaces; default `FullAdj_Global,FullAdj_MiddleEast,PGSC_EMP_NearestPop`):
+
+| Method | Ancestry (PC) adjustment | Ranked among |
+|---|---|---|
+| `FullAdj_Global` | fitted on all reference people (PC1–10) | all reference people (ALL) |
+| `FullAdj_MiddleEast` | fitted on all reference people (PC1–10) | the Middle East people (MID) |
+| `Unadjusted_Global` | none | ALL |
+| `Unadjusted_MiddleEast` | none | MID |
+| `MidEastOnlyAdj_MiddleEast` | fitted on MID only (PC1–5); testing only | MID |
+| `PGSC_EMP_NearestPop` | PGS Catalog method (pgsc_calc steps, no Nextflow; results in pgsc_fill/ etc.), empirical, no PC adjustment | the person's nearest population |
+
 Several run_case_v2.sh (or run_pipeline.sh / 12_score_prs.sh) can run at the same time, on the same input too (Round 71): every shared folder is built under a lock, a second run waits for it and reuses it. CASE, PRS_ID and LABEL: letters, digits, `.`, `_`, `-`.
 After a successful PRS step, its intermediate files (`data/work/CASE/PRS_ID/TYPE/prs*`) are deleted; results stay in `data/results/`.
 Made once and reused by every PRS (Round 48): the input check and cleaning (`data/work/CASE/inputs/LABEL/`: `info_KEY`, `align_KEY`, `gvcf_KEY`, `clean_KEY`, each named by a key over the input files and settings, Round 71), the person's genotypes as a plink2 file set, the PCA without fill (per input), the PCA reference part with fill (per build, `reference/pca/cache/`).
@@ -121,9 +131,8 @@ data/results/CASE/PRS_ID/LABEL/          only what you read
   coverage_report.json   score variants found at each stage
   prs/ or prs_fill/ or prs_nofill/
     prs_result.json      everything about the score (below)
-    reference_scores.tsv every reference person's raw and adjusted score (for plots)
     score_file.tsv       the variants actually used, with effect allele and weight
-    reference_scores_by_adjustment.tsv  every reference person's scores for each adjustment
+    reference_scores_by_method.tsv  every reference person's raw and adjusted score for each method (for plots)
     pca_plot.tsv / pca_plot.png         reference people (by population) and the person on PC1/PC2, PC3/PC4
 data/work/CASE/inputs/LABEL/             the input check and cleaning, kept for every PRS:
   input_info.json, clean/ (clean_PRS_ID/ for BAM/FASTQ/gVCF): input.vcf.gz (before cleaning),
@@ -134,9 +143,9 @@ reference/pca/cache/                     PCA reference part for the 0/0 fill, on
 logs/CASE.PRS_ID.LABEL.log
 ```
 
-**Coverage-weighted result** (Round 73): W = Σ|weight| of the score variants measured in the individual (matched, in the reference panel, genotype called) ÷ Σ|weight| of every row of the weight file; 1 = every variant measured. A variant not in the file, not in the reference panel, or with a missing genotype (`./.`) counts as not measured. Weighted z-score = W × z-score; the weighted percentile is the share of the reference people whose z-score is lower than it (and from the normal curve), with its risk group. Reported for every set and adjustment (`coverage_weighted` in `prs_result.json`, `coverage_weight` for W and its sums) and for the PGS Catalog method (W × Z_MostSimilarPop, `pgsc_result.json`), and on the web page next to the unweighted result.
+**Coverage-weighted result** (Round 73): W = Σ|weight| of the score variants measured in the individual (matched, in the reference panel, genotype called) ÷ Σ|weight| of every row of the weight file; 1 = every variant measured. A variant not in the file, not in the reference panel, or with a missing genotype (`./.`) counts as not measured. Weighted z-score = W × z-score; the weighted percentile is the share of the reference people whose z-score is lower than it (and from the normal curve), with its risk group. Reported for every method (`coverage_weighted` in `prs_result.json`, `coverage_weight` for W and its sums) and for the PGS Catalog method (W × Z_MostSimilarPop, `pgsc_result.json`), and on the web page next to the unweighted result.
 
-`prs_result.json` holds: the run (case, PGS ID, label, build, fill), the PGS header, per tool (plink2, PRSice-2) and per reference set (ALL, MID): raw score, PC-adjusted score, z, percentile by z (normal curve), percentile by rank, the band for each, a flag when the two bands disagree; the PC regression; variant counts at each selection step; 0/0 fill counts; the band definitions; notes.
+`prs_result.json` holds: the run (case, PGS ID, label, build, fill), the PGS header, `methods_reported` and `main_method`, per tool (plink2, PRSice-2) and per method (`tools.TOOL.methods.METHOD`): the set ranked among, raw score, PC-adjusted score, z, percentile by z (normal curve), percentile by rank, the band for each, a flag when the two bands disagree; the PC regression; variant counts at each selection step; 0/0 fill counts; the band definitions; notes.
 
 ## What the PRS step does (decisions in LOG Rounds 40–42)
 
@@ -146,7 +155,7 @@ logs/CASE.PRS_ID.LABEL.log
 4. Reference genotypes are normalised like the person's (multiallelic split, indels left-aligned, REF checked against the genome).
 5. Missing genotypes of reference people: filled from each set's own allele frequencies (plink2; PRSice-2 does the same within the set).
 6. PCA: unrelated reference people, pgsc_calc settings (PCA variants chosen by `pgscatalog-intersect` PCA_ELIGIBLE, Round 55: non-ambiguous bi-allelic SNPs, missing < 10%, people missing < 10%, MAF > 5%, HWE p > 1e-4, autosomes, duplicates removed, LD prune 1000 50 0.05, high-LD regions excluded), 10 PCs, limited to the person's variants (variants-only files with fill: all reference PCA variants). Person and reference placed on the PCs by plink2 projection.
-7. Adjustment, chosen with `--adjust` / `ADJUST` (Round 63; comma list, first = main result): `own` each set fitted on its own people (ALL PC1–10, MID PC1–5, `PCS_PER_SET`; Round 49), `all` one fit on ALL then ranked within each set (as before Round 49), `none` no PC adjustment, `pgsc_empirical` the PGS Catalog method's closest population without PC adjustment. `own` extrapolates when the person is outside a set on the PCs (case001: MID, PC3/PC4); prs_result.json says so in `pca.person_position_per_set` and the notes.
+7. Adjustment and ranking set, chosen by the method (`--methods` / `METHODS`, Round 74, table above; before: `--method`/`--adjust`, which now stop with the new name). A fit extrapolates when the person is outside the people it was fitted on, on the PCs (case001: MID, PC3/PC4, for `MidEastOnlyAdj_MiddleEast`); prs_result.json says so in `pca.person_position_per_set` and the notes.
 8. Percentile by z (normal curve) and by rank; band for each: very low ≤ 10, low > 10–20, normal > 20 to < 80, high 80 to < 90, very high ≥ 90 (exactly on a cutoff → the more extreme band).
 9. To build (Round 52, decided): coverage weight = √(Σ w² over variants used / Σ w² over all variants in the weight file); z_adjusted = weight × z, written to `prs_result.json` with the weight, the variant counts, and how many weight-file variants the reference panel lacks. Weights only, no allele frequency.
 

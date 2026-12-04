@@ -95,24 +95,26 @@
 // Palette (user): French Blue #244392, White #FDFDFC, Space Indigo #202249, Velvet Purple #6A2A70, Powder Blue #ABC0D8
 const C = { blue: "#244392", white: "#FDFDFC", indigo: "#202249", purple: "#6A2A70", powder: "#ABC0D8", muted: "#5d6480" };
 const SETCOL = { ALL: { color: C.blue, fill: C.powder }, MID: { color: C.purple, fill: C.purple }, PGSC: { color: C.indigo, fill: C.powder } };
-// Methods in this order (user, Round 69): ours ALL with the all-fit is the main one (the scores
-// table and the first tile); then the PGS Catalog method and ours MID with the all-fit; then the rest.
-const ADJ = { all: "ancestry adjustment fitted on all reference people", own: "ancestry adjustment fitted on this group only",
-              none: "no ancestry adjustment", main: "main adjustment (older run)" };
+// Methods in this order (user, Round 69; names Round 74): FullAdj_Global is the main one (the
+// scores table and the first tile); then the PGS Catalog method and FullAdj_MiddleEast; then the rest.
+// set: the group ranked among; adj: all = adjustment fitted on all reference people, own = fitted
+// on the Middle East people only, none = no adjustment
 const SETNAME = { ALL: "all reference populations", MID: "the Middle East reference group (MID)" };
 const METHODS = [
-  { id: "ALL:all", src: "ours", set: "ALL", adj: "all", short: "All populations" },
-  { id: "pgsc", src: "pgsc", short: "PGS Catalog method" },
-  { id: "MID:all", src: "ours", set: "MID", adj: "all", short: "Middle East" },
-  { id: "ALL:own", src: "ours", set: "ALL", adj: "own", short: "All populations · own fit" },
-  { id: "MID:own", src: "ours", set: "MID", adj: "own", short: "Middle East · own fit" },
-  { id: "ALL:none", src: "ours", set: "ALL", adj: "none", short: "All populations · unadjusted" },
-  { id: "MID:none", src: "ours", set: "MID", adj: "none", short: "Middle East · unadjusted" },
-  { id: "ALL:main", src: "ours", set: "ALL", adj: "main", short: "All populations (older run)" },
-  { id: "MID:main", src: "ours", set: "MID", adj: "main", short: "Middle East (older run)" },
+  { id: "FullAdj_Global", src: "ours", set: "ALL", adj: "all",
+    desc: "ancestry adjustment fitted on all reference people; compared with all reference populations" },
+  { id: "PGSC_EMP_NearestPop", src: "pgsc",
+    desc: "PGS Catalog method, empirical: compared with the individual's nearest population; no ancestry adjustment" },
+  { id: "FullAdj_MiddleEast", src: "ours", set: "MID", adj: "all",
+    desc: "ancestry adjustment fitted on all reference people; compared with the Middle East reference group" },
+  { id: "Unadjusted_Global", src: "ours", set: "ALL", adj: "none",
+    desc: "no ancestry adjustment; compared with all reference populations" },
+  { id: "Unadjusted_MiddleEast", src: "ours", set: "MID", adj: "none",
+    desc: "no ancestry adjustment; compared with the Middle East reference group" },
+  { id: "MidEastOnlyAdj_MiddleEast", src: "ours", set: "MID", adj: "own",
+    desc: "ancestry adjustment fitted on the Middle East reference group only; compared with that group (testing only)" },
 ];
-const longName = (m) => m.src === "pgsc" ? "PGS Catalog method: compared with the most similar population"
-  : `Our method: compared with ${SETNAME[m.set] || m.set}, ${ADJ[m.adj]}`;
+const longName = (m) => `${m.id}: ${m.desc}`;
 const state = { tool: "plink2", rows: [], key: null, open: [], ref: {}, pref: {}, rank: {}, det: {} };   // det: Details open, per figure   // open: method ids shown as tiles
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -136,24 +138,23 @@ function view(row, m, tool = state.tool) {
   if (m.src === "pgsc") {
     const p = row.pgsc; if (!p) return null;
     const cw = p.coverage_weighted;
-    // weighted percentile: rank among the closest population's reference z-scores (pgsc_result.json)
+    // weighted percentile: rank among the nearest population's reference z-scores (pgsc_result.json)
     const wpct = !cw ? null : cw.percentile_rank ?? cw.percentile_z;
     return { z: p.z, pct: p.percentile, band: bandOf(p.percentile), raw: p.raw_score, agree: p.plink2_equals_prsice2, p,
              W: cw?.W, wz: cw?.z, wpct, wband: bandOf(wpct), cov: p.coverage_weight };
   }
   const res = row.result; if (!res) return null;
-  const set = res.tools?.[tool]?.sets?.[m.set]; if (!set) return null;
-  const a = set.adjustments ? set.adjustments[m.adj] : (m.adj === "main" ? set : null); if (!a) return null;
+  const a = res.tools?.[tool]?.methods?.[m.id]; if (!a) return null;
   const agree = Object.values(res.tools_agree_on_person_raw_score || {});
   const cw = a.coverage_weighted;
   return { z: a.z, pct: a.percentile_rank, band: a.band_rank, pctZ: a.percentile_z, bandZ: a.band_z,
            W: cw?.W, wz: cw?.z, wpct: cw?.percentile_rank, wband: cw?.band_rank, wpctZ: cw?.percentile_z, cov: res.coverage_weight,
-           raw: a.person_raw_score ?? set.person_raw_score, adjusted: a.person_adjusted_score,
-           mean: a.reference_adjusted_mean, sd: a.reference_adjusted_sd, people: set.reference_people,
+           raw: a.person_raw_score, adjusted: a.person_adjusted_score,
+           mean: a.reference_adjusted_mean, sd: a.reference_adjusted_sd, people: a.reference_people,
            fit: a.pc_regression, agree: agree.length > 0 && agree.every(Boolean) };
 }
 const methodsOf = (row) => METHODS.filter((m) => view(row, m));
-const mainOf = (row) => methodsOf(row)[0];     // ALL · all when it was run
+const mainOf = (row) => methodsOf(row)[0];     // FullAdj_Global when it was run
 
 // ---- 1. the scores table: one row per PRS and input, the main method's result ----
 $("tool").addEventListener("click", (e) => {
@@ -183,7 +184,7 @@ function renderRows() {
   if (!state.rows.length) { $("rows").innerHTML = `<tr><td colspan="11" class="empty">No scored results for this case.</td></tr>`; return; }
   $("rows").innerHTML = state.rows.map((r) => {
     const m = mainOf(r), v = m && view(r, m);
-    const res = v ? `<td class="num big">${f(v.z, 2)}</td><td class="num big">${f(v.pct)}</td><td>${badge(v.band)}${m.id !== "ALL:all" ? ` <span class="small">(${esc(m.short)})</span>` : ""}</td>
+    const res = v ? `<td class="num big">${f(v.z, 2)}</td><td class="num big">${f(v.pct)}</td><td>${badge(v.band)}${m !== METHODS[0] ? ` <span class="small">(${esc(m.id)})</span>` : ""}</td>
         <td class="num">${f(v.W, 3)}</td><td class="num big">${f(v.wz, 2)}</td><td class="num big">${f(v.wpct)}</td><td>${badge(v.wband)}</td>`
       : `<td colspan="7" class="small">no result</td>`;
     const agree = v?.agree === undefined || v?.agree === null ? "–" : v.agree ? `<span class="ok">✓ yes</span>` : `<span class="bad">✗ NO</span>`;
@@ -219,7 +220,7 @@ function renderAnalysis() {
   state.open = state.open.filter((id) => ms.some((m) => m.id === id));
   if (!state.open.length && ms.length) state.open = [ms[0].id];
   const btns = ms.map((m, i) => { const v = view(row, m); return `<button class="mbtn ${state.open.includes(m.id) ? "on" : ""} ${i === 0 ? "main" : ""}" data-m="${m.id}" title="${esc(longName(m))}">
-      <div class="t">${esc(m.short)}</div><div class="r">z ${f(v.z, 2)} · ${f(v.pct)}th percentile · ${esc(v.band)}</div></button>`; }).join("");
+      <div class="t">${esc(m.id)}</div><div class="r">z ${f(v.z, 2)} · ${f(v.pct)}th percentile · ${esc(v.band)}</div></button>`; }).join("");
   const cols = Math.min(Math.max(state.open.length, 1), 2);
   $("analysis").innerHTML = `<div><h2 style="font-size:15px;margin:0">${esc(trait(row))} · ${esc(row.prs)}</h2>
       <div class="meta">Case <b>${esc(row.case)}</b> · Input: ${esc(row.label)} (${esc(ii.format || "?")}, ${esc(row.result?.run?.build || ii.build || "?")}) · ${esc(runName(row))}</div></div>
@@ -279,14 +280,14 @@ function refZ(row, m) {   // the method's reference people as z (sorted), or why
   if (m.src === "pgsc") {
     const p = state.pref[row.key];
     if (!p || p.error || !p.z?.length) return { why: p?.error || "no reference scores" };
-    return { zs: [...p.z].sort((a, b) => a - b), name: `${p.population} (closest population, unrelated)`, col: SETCOL.PGSC };
+    return { zs: [...p.z].sort((a, b) => a - b), name: `${p.population} (nearest population, unrelated)`, col: SETCOL.PGSC };
   }
   const v = view(row, m), R = state.ref[row.key];
   if (!R || R.error) return { why: R?.error || "no reference scores" };
-  const raw = R[state.tool]?.[m.adj]?.[m.set];
-  if (!raw?.length) return { why: `no reference scores for ${m.set} · ${m.adj} (${toolName(state.tool)})` };
+  const raw = R[state.tool]?.[m.id];
+  if (!raw?.length) return { why: `no reference scores for ${m.id} (${toolName(state.tool)})` };
   if (!v.sd) return { why: "no reference SD" };
-  return { zs: raw.map((x) => (x - v.mean) / v.sd).sort((a, b) => a - b), name: m.set, col: SETCOL[m.set] };
+  return { zs: raw.map((x) => (x - v.mean) / v.sd).sort((a, b) => a - b), name: SETNAME[m.set] || m.set, col: SETCOL[m.set] };
 }
 function plot(row, m, width) {
   const v = view(row, m), R0 = refZ(row, m), id = `${row.key}|${m.id}`;
@@ -383,7 +384,7 @@ function how(row, m, v) {
     const p = v.p;
     return `This follows the PGS Catalog Calculator (pgsc_calc), run without Nextflow. The score's variants are matched to the
       individual's variants (pgscatalog-match). The individual is placed on the reference panel's ancestry map (principal
-      components, fraposa), and a random forest on 5 components picks the most similar population: here
+      components, fraposa), and a random forest on 5 components picks the nearest population: here
       <b>${esc(p.closest_population)}</b>${p.low_confidence ? " (low confidence)" : ""}. The raw score (plink2) is then compared with
       the unrelated reference people of that population: the percentile is the share of them with a lower score, and the
       z-score uses their mean and standard deviation. The score is not adjusted for ancestry.`;
@@ -455,13 +456,14 @@ function tile(row, m, width) {
   const v = view(row, m);
   if (!v) return "";
   const res = row.result, cov = row.coverage_report?.stages?.pre_imputation;
-  const out = m.src === "ours" && m.adj === "own" ? res?.pca?.person_position_per_set?.[m.set]?.outside_the_sets_range_on : null;
+  const fitSet = m.adj === "all" ? "ALL" : m.adj === "own" ? m.set : null;   // the group the adjustment was fitted on
+  const out = m.src === "ours" && fitSet ? res?.pca?.person_position_per_set?.[fitSet]?.outside_the_sets_range_on : null;
   const agree = v.agree === undefined || v.agree === null ? "–" : v.agree ? `<span class="ok">yes</span>` : `<span class="bad">NO</span>`;
   const tr = (a, b) => `<tr><td>${a}</td><td class="num">${b}</td></tr>`;
   const weighted = v.wz !== undefined && v.wz !== null
     ? tr("weighted z-score (z-score × W)", `${f(v.wz, 2)} = ${f(v.z, 2)} × ${f(v.W, 3)}`) + tr("weighted percentile (risk group)", `${f(v.wpct)} (${esc(v.wband)})`) : "";
   const numbers = m.src === "pgsc"
-    ? tr("raw score", sci(v.raw)) + tr("z-score (mean and standard deviation of the most similar population)", f(v.z, 2)) +
+    ? tr("raw score", sci(v.raw)) + tr("z-score (mean and standard deviation of the nearest population)", f(v.z, 2)) +
       tr("percentile (share of that population with a lower score)", f(v.pct)) + weighted +
       tr(`reference people (${esc(v.p.closest_population)}, unrelated)`, n0(state.pref[row.key]?.z?.length)) +
       tr("probability of each population", Object.entries(v.p.probabilities || {}).map(([k, x]) => `${esc(k)} ${f(x, 2)}`).join(" · "))
@@ -471,10 +473,10 @@ function tile(row, m, width) {
   return `<section class="tile">
     <div class="tile-head"><div><h3>${esc(longName(m))}</h3></div><button class="icon" data-close="${m.id}" title="Hide">✕</button></div>
     <div class="result"><span>z-score <b>${f(v.z, 2)}</b></span><span>percentile <b>${f(v.pct)}</b></span><span>${badge(v.band)}</span>
-    ${m.src === "pgsc" ? `<span class="small">most similar population: ${esc(v.p.closest_population)}${v.p.low_confidence ? " (low confidence)" : ""}</span>` : ""}</div>
+    ${m.src === "pgsc" ? `<span class="small">nearest population: ${esc(v.p.closest_population)}${v.p.low_confidence ? " (low confidence)" : ""}</span>` : ""}</div>
     ${v.wz !== undefined && v.wz !== null ? `<div class="result"><span>weighted z-score <b>${f(v.wz, 2)}</b></span><span>weighted percentile <b>${f(v.wpct)}</b></span><span>${badge(v.wband)}</span>
       <span class="small">W ${f(v.W, 3)}: ${f(v.W * 100)}% of the score's weight measured</span></div>` : ""}
-    ${out?.length ? `<div class="warn">This individual lies outside the range of ${esc(SETNAME[m.set] || m.set)} on ${out.map(esc).join(", ")}, so the ancestry adjustment fitted on that group is extrapolated there.</div>` : ""}
+    ${out?.length ? `<div class="warn">This individual lies outside the range of ${esc(SETNAME[fitSet] || fitSet)} on ${out.map(esc).join(", ")}, so the ancestry adjustment fitted on that group is extrapolated there.</div>` : ""}
     ${qcFlags(row)}
     ${plot(row, m, width)}
     <details class="more" data-det="${esc(`${row.key}|${m.id}`)}" ${state.det[`${row.key}|${m.id}`] ? "open" : ""}><summary>Details</summary><div class="body">
