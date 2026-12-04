@@ -73,7 +73,13 @@ def agree(a, b):
 
 def placement(p_adj, ref_adj):
     """z, percentiles and bands of the person's adjusted score among the reference's."""
+    if len(ref_adj) < 2:
+        sys.exit(f"a reference set has {len(ref_adj)} people with scores: at least 2 are needed "
+                 "(check REFPOP_SETS and the .psam label column)")
     mean, sd = float(ref_adj.mean()), float(ref_adj.std(ddof=1))
+    if not sd > 0:
+        sys.exit("the reference people's scores do not vary (SD 0): the person cannot be placed "
+                 "(too few score variants matched?)")
     z = (p_adj - mean) / sd
     pct_z = 100 * 0.5 * (1 + math.erf(z / math.sqrt(2)))
     pct_rank = 100 * float(np.sum(ref_adj < p_adj)) / len(ref_adj)
@@ -94,6 +100,7 @@ def main():
     ap.add_argument("--psam", required=True, help="reference panel .psam (population labels)")
     ap.add_argument("--label-column", required=True, help="population column of the .psam")
     ap.add_argument("--sets", required=True, nargs="+", help="reference sets, e.g. ALL MID")
+    ap.add_argument("--qc", help="qc.json of the input (sample QC and its flags, Round 71)")
     a = ap.parse_args()
     d, n_pcs, sets = a.dir, a.n_pcs, a.sets
 
@@ -113,6 +120,9 @@ def main():
     ref_pcs = {r["IID"]: [float(r[c]) for c in pc_cols] for r in read_table(f"{d}/proj_ref.sscore")}
     person_pcs = np.array([float(read_table(f"{d}/proj_person.sscore")[0][c]) for c in pc_cols])
     keep = {s: [l.strip() for l in open(f"{d}/set_{s}.keep") if l.strip()] for s in sets}
+    for s in sets:
+        if not [i for i in keep[s] if i in ref_pcs]:
+            sys.exit(f"reference set {s} has no people with PCs (check REFPOP_SETS and the .psam label column)")
 
     # raw scores: tool -> set -> {"person": value, "ref": {IID: value}}
     raw = {"plink2": {}, "prsice2": {}}
@@ -194,6 +204,9 @@ def main():
         notes.append("Variants-only input scored without the 0/0 fill: the score uses only sites "
                      "where the person carries a non-reference allele, and the PCA uses only those "
                      "sites too, so the PCs and the PC adjustment are biased.")
+    qc = json.load(open(a.qc)) if a.qc and os.path.exists(a.qc) else None
+    for f in (qc or {}).get("flags", []):
+        notes.append(f"Sample QC flag: {f}.")
     sc = run.get("sequencing_check")
     if sc:
         where = (f"only inside the capture regions ({sc['fill_inside_capture_only']})"
@@ -224,6 +237,7 @@ def main():
         "adjustments_reported": adjust,
         **result,
         "input_fill": fill,
+        "qc": qc,
         "variants": {"weight_file": n_weight, "usable": n_usable,
                      "selection": json.load(open(f"{d}/score_used_counts.json")),
                      "used": n_used},

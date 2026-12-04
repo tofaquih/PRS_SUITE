@@ -9,15 +9,17 @@
 # already prepared there (cleaned, and for variants-only input filled with 0/0 at the
 # score sites and the PCA reference sites).
 #
-# Usage: pgsc_method.sh OUT_DIR FINAL_DIR PERSON_VCF_GZ BUILD WEIGHT_FILE CASE ADJUST
+# Usage: pgsc_method.sh OUT_DIR FINAL_DIR PERSON_VCF_GZ BUILD WEIGHT_FILE CASE ADJUST [QC_JSON]
+#   QC_JSON      the input's qc.json: copied into pgsc_result.json ("qc", Round 71)
 #   ADJUST       comma list of this method's adjustments (Round 63): pgsc_empirical
 #   OUT_DIR      intermediate files
 #   FINAL_DIR    results: pgsc_pgs.txt.gz, pgsc_popsimilarity.txt.gz, pgsc_info.json.gz,
 #                pgsc_result.json (the person's row), pgsc_scorefile.txt.gz (variants used),
 #                match_summary.tsv
 source "$(dirname "$0")/lib.sh"
-[[ $# -eq 7 ]] || die "usage: pgsc_method.sh OUT_DIR FINAL_DIR PERSON_VCF_GZ BUILD WEIGHT_FILE CASE ADJUST"
-d=$1; final=$2; vcf=$3; build=$4; weights=$5; case_id=$6; adjust=$7
+[[ $# -eq 7 || $# -eq 8 ]] || die "usage: pgsc_method.sh OUT_DIR FINAL_DIR PERSON_VCF_GZ BUILD WEIGHT_FILE CASE ADJUST [QC_JSON]"
+d=$1; final=$2; vcf=$3; build=$4; weights=$5; case_id=$6; adjust=$7; qc=${8:-}
+[[ -z $qc ]] || qc=$(cd "$(dirname "$qc")" && pwd)/$(basename "$qc")   # the script changes folder below
 # ADJUST values -> pgscatalog-ancestry-adjust's normalisation methods (-n)
 norm=()
 IFS=, read -ra adj_list <<< "$adjust"
@@ -195,9 +197,9 @@ EOF
   --out prsice > prsice.stdout 2>&1 \
   || { tail -20 prsice.stdout >&2; die "PRSice-2 failed (check of the PGS Catalog method)"; }
 
-python3 - "$final" "$case_id" prsice.all_score check_called.sscore <<'EOF'
-import csv, gzip, json, sys
-final, case, prsice, called = sys.argv[1:]
+python3 - "$final" "$case_id" prsice.all_score check_called.sscore "$qc" <<'EOF'
+import csv, gzip, json, os, sys
+final, case, prsice, called, qcf = sys.argv[1:]
 c = [l.split() for l in open(called) if l.strip()]
 called_sum = float(c[1][c[0].index([h for h in c[0] if h.endswith("_SUM") and "DOSAGE" not in h][0])])
 rows = list(csv.DictReader(gzip.open(f"{final}/pgsc_pgs.txt.gz", "rt"), delimiter="\t"))
@@ -212,7 +214,8 @@ for r in person:
     # plink2 writes 6 significant digits: agree within that rounding (relative 1e-5, Round 63)
     r["plink2_equals_prsice2"] = prsice_sum is not None and abs(called_sum - prsice_sum) <= 1e-5 * max(abs(called_sum), abs(prsice_sum))
 json.dump({"method": "PGS Catalog (pgsc_calc steps, no Nextflow)", "case": case, "person": person,
-           "most_similar_population": [{k: s.get(k) for k in s if k.startswith(("RF_P_", "MostSimilarPop"))} for s in sim]},
+           "most_similar_population": [{k: s.get(k) for k in s if k.startswith(("RF_P_", "MostSimilarPop"))} for s in sim],
+           "qc": json.load(open(qcf)) if qcf and os.path.exists(qcf) else None},
           open(f"{final}/pgsc_result.json", "w"), indent=2)
 def num(x, f):   # values in the PGS Catalog tables are text; empty when not computed
     try:

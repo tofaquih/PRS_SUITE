@@ -10,10 +10,21 @@ COPY backend/environment.yml /tmp/environment.yml
 RUN --mount=type=cache,target=/opt/conda/pkgs \
     conda env update -n base -f /tmp/environment.yml
 
+# Vendor binaries are checked against known SHA-256 sums (Round 71), so a wrong or
+# changed file stops the build. PRSice-2 2.3.5 (PRSice_linux.zip from the GitHub release).
+# Beagle: set BEAGLE_SHA256 to the sum of the jar you downloaded (sha256sum vendor/beagle.27Feb25.75f.jar)
+# and keep it here; the build stops while it is empty.
+ARG PRSICE_SHA256=81f7b40c5e096ef2ed60e872ea40d808990c0c474b1a6a0d19000609339fd8a1
+ARG BEAGLE_SHA256=
 COPY vendor/PRSice_linux/PRSice_linux /opt/prsice/
-RUN chmod +x /opt/prsice/PRSice_linux
-
 COPY vendor/beagle.27Feb25.75f.jar /opt/beagle/beagle.jar
+RUN test -n "$BEAGLE_SHA256" || { echo "set BEAGLE_SHA256 (sha256sum vendor/beagle.27Feb25.75f.jar)" >&2; exit 1; } \
+ && echo "$PRSICE_SHA256  /opt/prsice/PRSice_linux" | sha256sum -c - \
+ && echo "$BEAGLE_SHA256  /opt/beagle/beagle.jar" | sha256sum -c - \
+ && chmod +x /opt/prsice/PRSice_linux
+
+# runs as any user (run_case_v2.sh --as-me): tools that write to HOME write to /tmp
+ENV HOME=/tmp MPLCONFIGDIR=/tmp
 
 COPY backend/pipeline /app/pipeline
 COPY tests /app/tests

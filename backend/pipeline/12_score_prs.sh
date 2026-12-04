@@ -55,7 +55,10 @@ source "$(dirname "$0")/lib.sh"
 [[ $# -ge 2 ]] || die "usage: PRS_ID=... 12_score_prs.sh CASE LABEL [GENOTYPES_VCF]"
 [[ -n $PRS_ID ]] || die "PRS_ID is not set: which PRS? e.g. docker run -e PRS_ID=PGS003866 ..."
 case_id=$1; name=$2
+valid_name "$case_id" CASE; valid_name "$name" LABEL; valid_name "$PRS_ID" PRS_ID
 work="$WORK_ROOT/$case_id/$PRS_ID/$name"; res="$work/out"
+# one run of this case, PRS and label at a time (run_pipeline.sh takes the same lock)
+lock "$WORK_ROOT/$case_id/$PRS_ID/$name.lock" "case $case_id, PRS $PRS_ID, label $name"
 need_file "$res/input_info.json" "run_pipeline.sh output for case $case_id, PRS $PRS_ID, label $name"
 need_file "$res/clean_dir" "run_pipeline.sh output (clean folder) for case $case_id, PRS $PRS_ID, label $name"
 clean=$(cat "$res/clean_dir")
@@ -65,7 +68,7 @@ vcf=${3:-$pre}
 need_file "$vcf" "genotypes to score"
 need_file "$pre" "cleaned genotypes (for the PCA)"
 need_file "$original" "the input before cleaning"
-build=$(python3 -c "import json;print(json.load(open('$res/input_info.json'))['build'])")
+build=$(json_get "$res/input_info.json" build)
 [[ $build == not_applicable ]] && build=$FASTQ_ALIGN_BUILD
 variants="$res/score_variants.$build.tsv"
 fasta=$(build_var FASTA "$build")
@@ -99,7 +102,8 @@ if [[ ! -s "$clean/variants_only.txt" ]]; then
   n_samples=$(bcftools query -l "$pre" | wc -l)
   n_homref=$(bcftools view -H -i 'GT="RR"' "$pre" | wc -l)
   v=no; [[ $n_samples == 1 && $n_homref == 0 ]] && v=yes
-  echo "$n_samples $v" > "$clean/variants_only.txt.tmp" && mv "$clean/variants_only.txt.tmp" "$clean/variants_only.txt"
+  vt=$(mktemp "$clean/variants_only.txt.XXXXXX")   # own temp file: runs at the same time never mix
+  echo "$n_samples $v" > "$vt" && mv -f "$vt" "$clean/variants_only.txt"
 fi
 read -r n_samples variants_only < "$clean/variants_only.txt"
 case $FILL_HOM_REF in
@@ -122,7 +126,7 @@ vcf_opts=(); [[ $variants_only == yes ]] && vcf_opts=(--vcf-allow-no-nonvar)
 seq_type=""; seq_count=""; seq_header=""; seq_lines=""; capture=""
 if [[ $fill == yes ]]; then
   seq_count=$(bcftools index -n "$pre")
-  hdr=$(python3 -c "import json;d=json.load(open('$res/input_info.json'));print('\n'.join(d['files']) if d['format']=='vcf' else '')" \
+  hdr=$( { [[ $(json_get "$res/input_info.json" format) == vcf ]] && json_get "$res/input_info.json" files; } \
         | while read -r f; do [[ -n $f ]] && bcftools view -h "$f" | grep '^##' | grep -viE '^##(contig|INFO|FORMAT|FILTER|ALT)='; done || true)
   ex=$(grep -iE 'exome|\bwes\b|capture|bait|targets?\b|\.bed\b' <<< "$hdr" || true)
   wg=$(grep -iE 'wgs|whole[ _-]?genome' <<< "$hdr" || true)
@@ -149,7 +153,7 @@ run=prs
 [[ $fill == yes ]] && run=prs_fill
 [[ $variants_only == yes && $fill == no ]] && run=prs_nofill
 if [[ -n $RUN_TAG ]]; then   # a second result next to the first, e.g. prs_fill_mid5
-  [[ $RUN_TAG =~ ^[A-Za-z0-9_.-]+$ ]] || die "RUN_TAG '$RUN_TAG': use letters, digits, _ . - only"
+  valid_name "$RUN_TAG" RUN_TAG
   run="${run}_$RUN_TAG"
 fi
 out="$work/$run"; final="$RESULTS_ROOT/$case_id/$PRS_ID/$name/$run"
@@ -185,9 +189,10 @@ done
 python3 "$P/prs_helpers.py" score_all "$variants" "$out"
 
 # Variant IDs, chromosome without "chr":
-#   scoring (person, reference, weights): CHROM:POS:REF:ALT. All three have REF =
-#   the genome's base (cleaning / plink2 --normalize / prepare_score_sites.py), so
-#   an insertion A>AT and a deletion AT>A at one position keep different IDs (Round 46).
+#   scoring (person, reference): CHROM:POS:REF:ALT, alleles as written in each file
+#   (Round 72: no indel is left-aligned, as PGS Catalog matches them; REF checked
+#   against the genome in cleaning), so an insertion A>AT and a deletion AT>A at one
+#   position keep different IDs (Round 46).
 #   PCA (SNPs only): CHROM:POS:allele1:allele2 in alphabetical order, so the
 #   reference population's REF/ALT order does not matter.
 # Variants with an allele longer than 100 letters (no score variant is that long)
@@ -212,12 +217,14 @@ fi
 
 # the person's cleaned genotypes as a plink2 file set, made once per input
 pall="$clean/person_all"
+lock "$pall.lock" "the person's genotypes of label $name"   # shared by every PRS of this input
 if [[ ! -s "$pall.pgen" ]]; then
   short_vcf "$pre" "$out/pre.short.vcf.gz"
   run_plink person_all --vcf "$out/pre.short.vcf.gz" "${vcf_opts[@]}" --make-pgen --out "$out/person_all"
   for x in pvar psam pgen; do mv "$out/person_all.$x" "$pall.$x"; done    # .pgen last: it marks "done"
   rm -f "$out/pre.short.vcf.gz"*
 fi
+unlock "$pall.lock"
 
 # ===== our method (METHOD=ours or both): steps 3b-8 =====
 if [[ $METHOD != pgsc ]]; then
@@ -245,8 +252,8 @@ run_plink person_called --bfile "$out/person" --geno 0 --write-snplist --out "$o
 
 # 4. reference genotypes at the score variants (everyone; sets are chosen with --keep),
 #    in the same form as the person's data, all within plink2 (Round 48):
-#    multiallelic records split, indels left-aligned against the genome
-#    (--normalize), then only records whose CHROM:POS:REF:ALT is one of the person's
+#    multiallelic records split, indels as written in the panel (Round 72: not
+#    left-aligned, as pgsc_calc), then only records whose CHROM:POS:REF:ALT is one of the person's
 #    own variants at the score positions (person.bim IDs; as pgsc_calc scores the
 #    reference on the variants matched in the target, Round 60), exact duplicates
 #    removed (first kept). SNP score sites are read at their exact position, indel
@@ -254,12 +261,10 @@ run_plink person_called --bfile "$out/person" --geno 0 --write-snplist --out "$o
 next_step "reference people's genotypes at the score sites (plink2)"
 run_plink ref_cad_split --pfile "$refpop" vzs --extract range "$out/score_windows.txt" \
   --make-pgen multiallelics=- --out "$out/ref_cad_split"
-run_plink ref_cad_norm --pfile "$out/ref_cad_split" --fa "$fasta" --normalize --sort-vars \
-  --make-pgen --out "$out/ref_cad_norm"
 cut -f2 "$out/person.bim" | sort -u > "$out/person_ids.txt"
-run_plink ref_cad --pfile "$out/ref_cad_norm" "${sids[@]}" --extract "$out/person_ids.txt" \
+run_plink ref_cad --pfile "$out/ref_cad_split" "${sids[@]}" --extract "$out/person_ids.txt" \
   --rm-dup force-first --make-bed --out "$out/ref_cad"
-rm -f "$out"/ref_cad_split.{pgen,pvar,psam} "$out"/ref_cad_norm.{pgen,pvar,psam}
+rm -f "$out"/ref_cad_split.{pgen,pvar,psam}
 
 # 5. the score file used (user decision, audit row 1): matched by PGS Catalog's
 #    pgscatalog-match (pgsc_calc defaults: multiallelic dropped, strand flips checked;
@@ -366,6 +371,7 @@ proj_person() {  # proj_person DIR REFDIR: person's PCs from DIR/person_pca
 if [[ $fill == yes ]]; then
   refc=$(pca_ref_cache "$build")
   pcp="$clean/pca_fill_$pca_key$capkey"
+  lock "$pcp.lock" "the person's PCs of label $name"
   if [[ ! -e "$pcp/done" ]]; then
     t=$(mktemp -d "$clean/tmp.XXXXXX")
     run_plink person_pca_in --pfile "$pall" --extract range "$refc/pca_sites.positions" \
@@ -380,10 +386,12 @@ if [[ $fill == yes ]]; then
   else
     log "person's PCs (fill): reused ($pcp)"
   fi
+  unlock "$pcp.lock"
   for f in $keep_pca; do cp "$refc/$f" "$out/"; done
   cp "$pcp/proj_person.sscore" "$pcp/fill_pca.json" "$out/"
 else
   pcp="$clean/pca_nofill_$pca_key"
+  lock "$pcp.lock" "the PCA of label $name"
   if [[ ! -e "$pcp/done" ]]; then
     t=$(mktemp -d "$clean/tmp.XXXXXX")
     # the person's variants with plink2's frequencies and missingness (pgscatalog-intersect's target)
@@ -399,6 +407,7 @@ else
   else
     log "PCA (no fill, this input's variants): reused ($pcp)"
   fi
+  unlock "$pcp.lock"
   for f in $keep_pca proj_person.sscore; do cp "$pcp/$f" "$out/"; done
 fi
 
@@ -406,7 +415,7 @@ fi
 next_step "adjustment ($ours_adj), percentiles, bands; PCA plot"
 python3 "$P/score_percentiles.py" --dir "$out" --variants "$variants" --n-pcs "$PCA_N" \
   --prs-info "$res/prs_info.json" --pcs-per-set "$PCS_PER_SET" --adjust "$ours_adj" \
-  --psam "$refpop.psam" --label-column "$REFPOP_LABEL_COLUMN" --sets $REFPOP_SETS
+  --psam "$refpop.psam" --label-column "$REFPOP_LABEL_COLUMN" --sets $REFPOP_SETS --qc "$res/qc.json"
 python3 "$P/pca_plot.py" "$out/pca_plot.tsv" "$out/pca_plot.png" "$PRS_ID $case_id $name" \
   || die "the PCA plot could not be drawn (pca_plot.py, matplotlib)"
 cp "$out/prs_result.json" "$out/reference_scores.tsv" "$out/reference_scores_by_adjustment.tsv" \
@@ -420,7 +429,7 @@ fi   # ===== end of our method =====
 #    filled 0/0 (same rule as above: WGS check, CAPTURE_BED, original input).
 if [[ $METHOD != ours ]]; then
   next_step "PGS Catalog method (pgsc_calc's steps; its own progress lines follow)"
-  wf=$(python3 -c "import json;print(json.load(open('$res/weight_files.json')).get('$build') or '')")
+  wf=$(json_get "$res/weight_files.json" "$build")
   [[ -n $wf ]] || die "PGS Catalog method: no $PRS_ID weight file for $build in $WEIGHTS_DIR (it does not lift positions)"
   prun=pgsc${run#prs}                       # pgsc, pgsc_fill, pgsc_nofill (+ _RUN_TAG)
   pout="$work/$prun"; pfinal="$RESULTS_ROOT/$case_id/$PRS_ID/$name/$prun"
@@ -436,6 +445,6 @@ if [[ $METHOD != ours ]]; then
       "$out/fill_pgsc.json" "$original" "${capbed[@]}"
     pvcf="$out/pgsc_input.vcf.gz"
   fi
-  bash "$P/pgsc_method.sh" "$pout" "$pfinal" "$pvcf" "$build" "$wf" "$case_id" "$pgsc_adj"
+  bash "$P/pgsc_method.sh" "$pout" "$pfinal" "$pvcf" "$build" "$wf" "$case_id" "$pgsc_adj" "$res/qc.json"
   if [[ -s "$out/fill_pgsc.json" ]]; then cp "$out/fill_pgsc.json" "$pfinal/"; fi
 fi

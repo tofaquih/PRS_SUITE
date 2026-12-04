@@ -113,17 +113,31 @@ def build_from_fasta(sites, fasta37, fasta38, evidence):
 
 
 def snv_sites_vcf(path):
-    out = run(["bcftools", "view", "-H", "-v", "snps", "-m2", "-M2", path])
-    # A/T and C/G sites are skipped (strand cannot be told from the alleles)
-    lines = [l for l in out.splitlines()
-             if {l.split("\t")[3].upper(), l.split("\t")[4].upper()} not in ({"A", "T"}, {"C", "G"})]
-    random.seed(1)
-    pick = random.sample(lines, min(N_CHECK, len(lines)))
-    sites = []
-    for l in pick:
-        f = l.split("\t")
-        sites.append((f[0].replace("chr", ""), int(f[1]), f[3].upper(), f[4].upper()))
-    return sites
+    """N_CHECK SNVs picked at random (reservoir sampling while the file streams by, so a
+    whole-genome VCF is never held in memory, Round 71). One ALT base per record; a
+    gVCF's <NON_REF> / <*> ALT is ignored, so GATK records (G,<NON_REF>) count too.
+    A/T and C/G sites are skipped (strand cannot be told from the alleles)."""
+    rng = random.Random(1)
+    pick, seen = [], 0
+    proc = subprocess.Popen(["bcftools", "query", "-i", 'TYPE="snp"', "-f", "%CHROM\t%POS\t%REF\t%ALT\n", path],
+                            stdout=subprocess.PIPE, text=True)
+    for l in proc.stdout:
+        c, p, ref, alt = l.rstrip("\n").split("\t")
+        alts = [a for a in alt.upper().split(",") if a in ("A", "C", "G", "T")]
+        ref = ref.upper()
+        if len(ref) != 1 or len(alts) != 1 or {ref, alts[0]} in ({"A", "T"}, {"C", "G"}):
+            continue
+        site = (c.replace("chr", ""), int(p), ref, alts[0])
+        seen += 1
+        if len(pick) < N_CHECK:
+            pick.append(site)
+        else:
+            j = rng.randrange(seen)
+            if j < N_CHECK:
+                pick[j] = site
+    if proc.wait():
+        sys.exit(f"bcftools could not read {path}")
+    return pick
 
 
 def snv_sites_bim(path):

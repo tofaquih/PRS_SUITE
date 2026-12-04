@@ -15,7 +15,13 @@
 # MODE=sequencing (FASTQ/BAM input; genotypes were called against the FASTA,
 #   so strand is already correct): +fixref is not run, nothing ambiguous is dropped.
 # In both modes bcftools norm -c x then removes any site (SNP or indel) whose
-# REF disagrees with the FASTA. Variant IDs are set to CHROM:POS:REF:ALT.
+# REF disagrees with the FASTA. Indels are NOT moved (Round 72, as PGS Catalog: the
+# weights, the person and the reference are matched with their alleles as written):
+# norm's REF check also left-aligns, so every record it moved is put back at its own
+# position and alleles (--old-rec-tag). Variant IDs are set to CHROM:POS:REF:ALT.
+# Before all that (Round 71, genotype_qc in lib.sh): records whose FILTER is not PASS
+# or "." are removed (VCF_REQUIRE_PASS=yes), and genotypes with FORMAT/DP < MIN_DP or
+# FORMAT/GQ < MIN_GQ are set to missing (only where the file has DP / GQ).
 #
 # Writes OUT, OUT_PREFIX.harmonize_log.txt (+fixref / norm statistics) and
 # OUT_PREFIX.harmonize_counts.tsv (variants removed at each step).
@@ -38,9 +44,12 @@ fi
 
 log "harmonizing to $(basename "$fasta") (mode: $mode)"
 n_in=$(count "$in")
+# 0. FILTER and genotype quality
+read -r n_filter m_before m_after < <(genotype_qc "$in" "$tmpd/q.bcf")
+log "genotype quality: $n_filter records removed (FILTER not PASS), $((m_after - m_before)) genotypes set to missing (DP < $MIN_DP or GQ < $MIN_GQ)"
 # 1. chromosome names, kept chromosomes, multiallelic sites split
 # (bcftools' own messages go to files in the temp folder and are shown only on failure, Round 63)
-{ bcftools annotate --rename-chrs "$tmpd/rename.txt" "$in" -Ou \
+{ bcftools annotate --rename-chrs "$tmpd/rename.txt" "$tmpd/q.bcf" -Ou \
   | bcftools view -t "$keep" -Ou \
   | bcftools norm -m -any -Ob -o "$tmpd/a.bcf"; } 2> "$tmpd/split.log" \
   || { tail -20 "$tmpd/split.log" >&2; die "bcftools could not split the multiallelic sites"; }
@@ -62,7 +71,11 @@ else
 fi
 n_noamb=$(count "$tmpd/c.bcf")
 # 4. remove sites whose REF does not match the FASTA; sort; IDs
-{ bcftools norm -f "$fasta" -c x "$tmpd/c.bcf" -Ou 2> "$tmpd/norm.log" \
+{ bcftools norm -f "$fasta" -c x --old-rec-tag OREC "$tmpd/c.bcf" -Ov 2> "$tmpd/norm.log" \
+  | awk 'BEGIN {FS = OFS = "\t"} /^#/ {print; next}
+         match($8, /(^|;)OREC=[^;]+/) {s = substr($8, RSTART, RLENGTH); sub(/^;?OREC=/, "", s)
+                                       split(s, o, "|"); $2 = o[2]; $4 = o[3]; $5 = o[4]} {print}' \
+  | bcftools annotate -x INFO/OREC -Ou \
   | bcftools sort -Ou -T "$tmpd" 2> "$tmpd/sort.log" \
   | bcftools annotate --set-id '%CHROM:%POS:%REF:%ALT' -Oz -o "$out"; } \
   || { tail -20 "$tmpd/norm.log" "$tmpd/sort.log" >&2; die "bcftools could not check REF / sort the genotypes"; }
@@ -71,6 +84,8 @@ n_out=$(count "$out")
 cat "$tmpd/split.log" "$tmpd"/fixref.log "$tmpd/norm.log" 2>/dev/null | grep -E "^NS|total/split" > "${out%.vcf.gz}.harmonize_log.txt" || true
 {
   echo -e "variants_in\t$n_in"
+  echo -e "removed_FILTER_not_PASS\t$n_filter"
+  echo -e "genotypes_set_missing_low_DP_GQ\t$((m_after - m_before))"
   echo -e "on_kept_chromosomes_after_split\t$n_chrom"
   echo -e "removed_ambiguous_AT_CG\t$((n_chrom - n_noamb))"
   echo -e "removed_REF_not_matching_genome\t$((n_noamb - n_out))"

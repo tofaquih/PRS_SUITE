@@ -27,7 +27,7 @@ Last updated: 2026-12-04 (Round 69). History of every decision: `LOG.md`. Rules 
 
 ## Run jobs from a list (run_case_v2.sh)
 
-`jobs.txt`, one job per line: `CASE PRS_ID FILE` (FILE in data/uploads/CASE/):
+`jobs.txt`, one job per line: `CASE PRS_ID FILE [LABEL]` (FILE in data/uploads/CASE/; LABEL, default the file type, names the input when a case has two files of one type):
 ```
 case001 PGS003866 <the bed file name>
 case001 PGS003866 <the VCF file name>
@@ -39,9 +39,11 @@ bash run_case_v2.sh --fill jobs.txt        # --fill = always fill 0/0 (WGS varia
 bash run_case_v2.sh --fill -e RUN_TAG=mid5 jobs.txt   # results to prs_fill_mid5/, earlier prs_fill/ kept
 bash run_case_v2.sh --fill --method both jobs.txt   # ours + the PGS Catalog method (pgsc_calc steps, no Nextflow) -> pgsc_fill/; --method pgsc = only theirs
 bash run_case_v2.sh --fill --method both --adjust own,all,pgsc_empirical jobs.txt   # adjustments to report, first = main (default own,pgsc_empirical)
+bash run_case_v2.sh --as-me --fill jobs.txt   # containers run as you: files in data/ are yours, not root's
 ```
+Several run_case_v2.sh (or run_pipeline.sh / 12_score_prs.sh) can run at the same time, on the same input too (Round 71): every shared folder is built under a lock, a second run waits for it and reuses it. CASE, PRS_ID and LABEL: letters, digits, `.`, `_`, `-`.
 After a successful PRS step, its intermediate files (`data/work/CASE/PRS_ID/TYPE/prs*`) are deleted; results stay in `data/results/`.
-Made once and reused by every PRS (Round 48): the input check and cleaning (`data/work/CASE/inputs/TYPE/`), the person's genotypes as a plink2 file set, the PCA without fill (per input), the PCA reference part with fill (per build, `reference/pca/cache/`).
+Made once and reused by every PRS (Round 48): the input check and cleaning (`data/work/CASE/inputs/LABEL/`: `info_KEY`, `align_KEY`, `gvcf_KEY`, `clean_KEY`, each named by a key over the input files and settings, Round 71), the person's genotypes as a plink2 file set, the PCA without fill (per input), the PCA reference part with fill (per build, `reference/pca/cache/`).
 
 ## case001 test run (fixed commands: use exactly these)
 
@@ -58,7 +60,8 @@ Never put environment.yml or the Dockerfile in a delivery.
 
 - Base image pinned by digest: `condaforge/miniforge3@sha256:006e761a6dcdb6e19e885c54616cad054c960a1191ce92fdf6fbbb9b34e9a279`.
 - The `pgscatalog` and `fraposa` envs are made first, with the image's own conda (libmamba solver: about 1 minute), then `environment.yml` updates the base env. Editing `environment.yml` no longer rebuilds those two envs.
-- `environment.yml` pins the tools and python libraries the code tests passed with: python 3.13, bcftools/htslib/samtools 1.25, plink2 2.0.0b1.post4, plink 1.90, bwa 0.7.19, crossmap 0.7.4, pandas 3.1.2, numpy 2.4.6, scipy 1.17.1, matplotlib-base 3.11.2, openjdk 27.0.1.1 (fastapi, uvicorn, python-multipart, curl unpinned). Unpinned, the base env had gone to python 3.12 and conda 23.9.0, whose old solver took 58 minutes for the two envs.
+- `environment.yml` pins the tools and python libraries the code tests passed with: python 3.13, bcftools/htslib/samtools 1.25, plink2 2.0.0b1.post4, plink 1.90, bwa 0.7.19, crossmap 0.7.4, pandas 3.1.2, numpy 2.4.6, scipy 1.17.1, matplotlib-base 3.11.2, openjdk 27.0.1.1 (Round 71: fastapi 0.165.0, uvicorn 0.55.0, python-multipart 0.0.34, curl 8.23.0). Unpinned, the base env had gone to python 3.12 and conda 23.9.0, whose old solver took 58 minutes for the two envs.
+- Round 71: the vendor files are checked by SHA-256 at build. PRSice_linux (2.3.5): `81f7b40c5e096ef2ed60e872ea40d808990c0c474b1a6a0d19000609339fd8a1`. Beagle: put the sum of your jar (`sha256sum vendor/beagle.27Feb25.75f.jar`) in `ARG BEAGLE_SHA256=` in the Dockerfile once; the build stops while it is empty. `HOME` and `MPLCONFIGDIR` are /tmp, so the image runs as any user.
 - Round 68: pgscatalog and fraposa in two separate RUN steps (changing one does not rebuild the other); conda's download folder (/opt/conda/pkgs) is a BuildKit cache mount, kept between builds and not in the image (replaces `conda clean -afy`).
 
 ## How to run (one person, step by step)
@@ -97,11 +100,11 @@ bash run_case.sh case001 PGS003866 bed=<bed file name> vcf=<vcf file name>
 
 Web page (reads `data/results/`, read-only), then open http://localhost:8000:
 ```
-docker run -d --name prs_web -p 8000:8000 \
+docker run -d --name prs_web -p 127.0.0.1:8000:8000 \
   -v $HOME/prs_estimate/data:/app/data -v $HOME/prs_estimate/backend/web:/app/web \
   prs_estimate uvicorn app:app --host 0.0.0.0 --port 8000 --app-dir /app/web
 ```
-Pick the case and the **method** (buttons; only methods that were run are shown): ALL · all (default), PGS Catalog (empirical, closest population), MID · all, then ALL/MID · own and · none. Rows: one per scored input and run, with the variants used / usable and the 0/0 fill count for that method, z, percentile, band, plink2 = PRSice-2. Click a row for its tile: the method's reference distribution with the person's z (rank percentile on the "rank" button), every method's result for that input (click one to switch), and the variants table (ours and the PGS Catalog method side by side: used, A/T–C/G used, scored from frequency, not in the file, not in the reference panel, A/T–C/G left out, multiallelic/duplicate, filled 0/0). The page needs no image rebuild (backend/web is mounted). Stop it with `docker rm -f prs_web`.
+Pick the case and the **method** (buttons; only methods that were run are shown): ALL · all (default), PGS Catalog (empirical, closest population), MID · all, then ALL/MID · own and · none. Rows: one per scored input and run, with the variants used / usable and the 0/0 fill count for that method, z, percentile, band, plink2 = PRSice-2. Click a row for its tile: the method's reference distribution with the person's z (rank percentile on the "rank" button), every method's result for that input (click one to switch), and the variants table (ours and the PGS Catalog method side by side: used, A/T–C/G used, scored from frequency, not in the file, not in the reference panel, A/T–C/G left out, multiallelic/duplicate, filled 0/0). Sample QC flags show above the plot, the QC numbers and inferred sex under Details. The page has no login: the port is opened on this computer only (127.0.0.1). The page needs no image rebuild (backend/web is mounted). Stop it with `docker rm -f prs_web`.
 
 Terminal version:
 ```
@@ -166,7 +169,13 @@ Detected automatically. Score and PCA sites missing from the file are filled as 
 
 **Sites from a gVCF** (`gvcf_at_sites`, lib.sh, Round 66): `bcftools merge --gvcf` of the gVCF with the sites written as a VCF. A site inside a 0/0 block → 0/0 with the site's REF and ALT; a site with a variant record → that record; a site with no record (no reads) → missing. Only the records overlapping the sites are read; chromosome names are matched to the FASTA (1 ↔ chr1); `<*>`, `<NON_REF>`, `*` are dropped after splitting. No 0/0 fill is needed (the file has real 0/0s). Since Round 66 the genotypes from reads are no longer called at the score's own alleles (`call -C alleles`): a site with only the reference base is 0/0, a variant is reported with the alleles seen in the reads.
 
-Cleaning (`07`) keeps chromosomes 1–22, splits multiallelic sites, fixes REF/ALT and strand of SNPs (array mode), keeps A/T and C/G SNPs on the strand they are written on, swapping REF/ALT and genotypes where the ALT is the genome base (`+fixref -m flip-all`, `DROP_AMBIGUOUS=no`, default since Round 57; `yes` removes them), keeps indels whose REF matches the genome (Round 42 fix: all indels were being removed), left-aligns indels, and writes `*.harmonize_counts.tsv` (variants removed at each step). The input must contain exactly one person (Round 42).
+Cleaning (`07`) keeps chromosomes 1–22, splits multiallelic sites, fixes REF/ALT and strand of SNPs (array mode), keeps A/T and C/G SNPs on the strand they are written on, swapping REF/ALT and genotypes where the ALT is the genome base (`+fixref -m flip-all`, `DROP_AMBIGUOUS=no`, default since Round 57; `yes` removes them), keeps indels whose REF matches the genome (Round 42 fix: all indels were being removed), keeps indels where they are written (Round 72: not left-aligned, as PGS Catalog matches them), and writes `*.harmonize_counts.tsv` (variants removed at each step). The input must contain exactly one person (Round 42).
+
+**Genotype quality** (Round 71, settings in config.sh): records whose FILTER is not PASS or `.` are removed (`VCF_REQUIRE_PASS=yes`); genotypes with `FORMAT/DP < MIN_DP` (10) or `GQ < MIN_GQ` (20) are set to missing, where the file has those fields. Calling from reads: mapping quality ≥ `CALL_MIN_MAPQ` (20), base quality ≥ `CALL_MIN_BASEQ` (20); gVCF blocks are split at `MIN_DP`.
+
+**Sample QC** (`08`, `qc.json`; flags only, nothing removed): call rate, heterozygosity, allele balance of heterozygous SNVs, median depth at the sites, reads (mapped, duplicates, depth, base quality, error rate), inferred sex. Flags: missing > `QC_MAX_MISSING` (0.05), allele balance outside 0.25–0.75 for > `QC_MAX_HET_AB_OUTSIDE` (0.2) of hets, mapped < `QC_MIN_MAPPED` (0.9), duplicates > `QC_MAX_DUPLICATES` (0.3), median depth < `QC_MIN_SITE_DEPTH`, sex ≠ `EXPECTED_SEX` (if set). `QC_ACTION=warn` shows them with the result; `stop` stops the run.
+
+**FASTQ lanes**: give every R1 and R2 file; they are paired by name (`R1`/`R2` or `_1`/`_2`). **BAM/CRAM**: several files must name one sample (`@RG SM`).
 
 ## Scripts (`backend/pipeline/`)
 
@@ -177,13 +186,13 @@ Cleaning (`07`) keeps chromosomes 1–22, splits multiallelic sites, fixes REF/A
 | `run_pipeline.sh` | Step 1: cleaning and coverage for one input. |
 | `12_score_prs.sh` | Step 2: the PRS. Helpers: `prs_helpers.py`, `fill_hom_ref.py`, `score_percentiles.py`. |
 | `find_weight_files.py` | Finds the PRS's weight files by name (`PRS_ID`) and reads each one's build from its name. |
-| `prepare_score_sites.py` | Reads the weight file with `pgscatalog-format` (custom `COL_*` files first copied into PGS Catalog column names): genome positions for calling/fill/coverage (REF from the genome, indels left-aligned; rows without an other allele: the reference panel's variant with the effect allele, column `other_allele_from`), statuses, the file for `pgscatalog-match`, `prs_info.json`. |
+| `prepare_score_sites.py` | (Round 72: indels are matched as PGS Catalog does: alleles as written, either order, no left-aligning of the weights, the person or the reference. Round 71: deletions written with both alleles on the genome get REF = the longer allele unless the reference panel has the insertion, column `indel_ref_from`, used for the 0/0 fill and calling sites; non-additive rows stop the run, or are left out with `NON_ADDITIVE=drop`.) Reads the weight file with `pgscatalog-format` (custom `COL_*` files first copied into PGS Catalog column names): genome positions for calling/fill/coverage (REF from the genome, indels left-aligned; rows without an other allele: the reference panel's variant with the effect allele, column `other_allele_from`), statuses, the file for `pgscatalog-match`, `prs_info.json`. |
 | `lift_weight_positions.py` | Only if a build's weight file is missing: lifts the other build's positions. |
 | `01`–`11` | Identify input (build check: `bcftools +fixref`), align FASTQ, call BAM, PLINK→VCF, merge, (06 unused, kept), clean, QC (`plink2 --missing --sample-counts`), impute, DR2 filter, coverage report. |
 
 ## Code tests (`tests/`)
 
-Toy genome, panels, reference population, weights (with one insertion) and one toy person. Checks: every input type on both builds against the true genotypes (indel included), required-setting stops (FASTQ build, PRS_ID, two weight files for one build, missing columns, two people), a non-PGS weight file giving the same score as the PGS-format file, the PRS step (plink2 = PRSice-2 = hand calculation from the true genotypes, indel scored, missing genotype scored with the reference frequency), rows without an other allele (same score as the full file, with and without fill), variants-only fill and no-fill (a site removed by cleaning is not filled; removed 0/0 sites come back as 0/0). They prove the code works; they say nothing about real data.
+Toy genome, panels, reference population, weights (with one insertion) and one toy person. Checks: every input type on both builds against the true genotypes (indel included), required-setting stops (FASTQ build, PRS_ID, two weight files for one build, missing columns, two people), a non-PGS weight file giving the same score as the PGS-format file, the PRS step (plink2 = PRSice-2 = hand calculation from the true genotypes, indel scored, missing genotype scored with the reference frequency), rows without an other allele (same score as the full file, with and without fill), variants-only fill and no-fill (a site removed by cleaning is not filled; removed 0/0 sites come back as 0/0). Round 71: deletion/insertion REF, NON_ADDITIVE, PRS_ID prefix, FILTER/DP/GQ, FASTQ lanes, two samples in BAMs, three runs at once on one input, sample QC flags. They prove the code works; they say nothing about real data.
 
 ## Health score truth simulation (`sim/cad_prs_simulation.R`, Rounds 51–52)
 

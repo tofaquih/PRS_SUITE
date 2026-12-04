@@ -141,6 +141,9 @@ P=/app/pipeline
 X=$T/fx/person
 R=$APP_DIR/data/results
 W=$APP_DIR/data/work
+# Round 71: cached steps sit in folders named by their key (clean_KEY, align_KEY, gvcf_KEY)
+cdir() { cat "$W/$1/${2:-TOY000001}/input/out/clean_dir"; }      # the cleaning a run used
+one() { local m=($1); [[ ${#m[@]} == 1 && -e ${m[0]} ]] || { echo "FAIL one   not exactly one match for $1" >&2; return 1; }; echo "${m[0]}"; }
 run() {   # run NAME [VAR=VALUE ...] -- FILES
   local name=$1; shift
   local envs=()
@@ -168,30 +171,30 @@ run vcf38        -- $X/person_array_GRCh38.vcf
 run plink38      -- $X/plink/person38.bed
 run vcf38_lift   WEIGHTS_DIR=$T/fx/weights_37only -- $X/person_array_GRCh38.vcf
 run fastq37      FASTQ_ALIGN_BUILD=GRCh37 -- $X/person_R1.fastq.gz $X/person_R2.fastq.gz
-run bam37        -- $W/fastq37/inputs/input/aligned.bam
+run bam37        -- $(one "$W/fastq37/inputs/input/align_*/aligned.bam")
 run fastq38      FASTQ_ALIGN_BUILD=GRCh38 -- $X/person_R1.fastq.gz $X/person_R2.fastq.gz
-run bam38        -- $W/fastq38/inputs/input/aligned.bam
+run bam38        -- $(one "$W/fastq38/inputs/input/align_*/aligned.bam")
 # CRAM: the toy BAM compressed against the GRCh37 FASTA, with its .crai
-samtools view -C -T $FASTA_GRCh37 -o $T/person37.cram $W/fastq37/inputs/input/aligned.bam && samtools index $T/person37.cram
+samtools view -C -T $FASTA_GRCh37 -o $T/person37.cram $(one "$W/fastq37/inputs/input/align_*/aligned.bam") && samtools index $T/person37.cram
 run cram37       -- $T/person37.cram
 # BAM/CRAM calls include the PCA sites: more records than score sites
 n_sites=$(zcat $W/bam37/TOY000001/input/score_sites.GRCh37.tsv.gz | wc -l)
-n_called=$(bcftools index -n $W/bam37/inputs/input/clean_TOY000001/input.vcf.gz)
+n_called=$(bcftools index -n $(cdir bam37)/input.vcf.gz)
 if (( n_called > n_sites )); then echo "PASS calls  bam37: $n_called sites called (score sites $n_sites + PCA sites)"
 else echo "FAIL calls  bam37: $n_called sites called, score sites $n_sites (PCA sites missing)"; fail=1; fi
 # CRAM stops: no index; compressed against another reference (same names, one base changed)
 cp $T/person37.cram $T/noindex.cram
 expect_stop cram_noindex "no index found next to it" bash $P/03_call_genotypes_from_bam.sh $T/x1.vcf.gz $FASTA_GRCh37 \
-  $W/cram37/inputs/input/clean_TOY000001/call_sites.tsv.gz $T/g_x1 $T/noindex.cram
+  $(cdir cram37)/call_sites.tsv.gz $T/g_x1 $T/noindex.cram
 # Round 63: the index under another name is found (NAME.crai; or the only index in a
 # folder holding only this CRAM), the genotypes are the same, and no file name is printed
 for v in crai_short crai_other; do
   mkdir -p $T/$v && cp $T/person37.cram $T/$v/my_person_file.cram
   [[ $v == crai_short ]] && cp $T/person37.cram.crai $T/$v/my_person_file.crai
   [[ $v == crai_other ]] && cp $T/person37.cram.crai $T/$v/some_other_name.crai
-  if bash $P/03_call_genotypes_from_bam.sh $T/$v.vcf.gz $FASTA_GRCh37 $W/cram37/inputs/input/clean_TOY000001/call_sites.tsv.gz \
+  if bash $P/03_call_genotypes_from_bam.sh $T/$v.vcf.gz $FASTA_GRCh37 $(cdir cram37)/call_sites.tsv.gz \
        $T/g_$v $T/$v/my_person_file.cram > $T/$v.log 2>&1 \
-     && diff <(bcftools query -f '%CHROM %POS %REF %ALT [%GT]\n' $W/cram37/inputs/input/clean_TOY000001/input.vcf.gz) \
+     && diff <(bcftools query -f '%CHROM %POS %REF %ALT [%GT]\n' $(cdir cram37)/input.vcf.gz) \
              <(bcftools query -f '%CHROM %POS %REF %ALT [%GT]\n' $T/$v.vcf.gz) > /dev/null \
      && ! grep -q "my_person_file\|some_other_name" $T/$v.log; then
     echo "PASS cram   index found under another name ($v): same genotypes, no file name printed"
@@ -202,11 +205,11 @@ done
 # two CRAMs and one index in a folder: the index is not taken (it could be the other's)
 mkdir -p $T/crai_two && cp $T/person37.cram $T/crai_two/a.cram && cp $T/person37.cram $T/crai_two/b.cram && cp $T/person37.cram.crai $T/crai_two/x.crai
 expect_stop cram_two "no index found next to it" bash $P/03_call_genotypes_from_bam.sh $T/x2.vcf.gz $FASTA_GRCh37 \
-  $W/cram37/inputs/input/clean_TOY000001/call_sites.tsv.gz $T/g_x2 $T/crai_two/a.cram
+  $(cdir cram37)/call_sites.tsv.gz $T/g_x2 $T/crai_two/a.cram
 # CRAM made with another FASTA (one base changed at a call site): read with its own
 # reference by checksum (a local registry stands in for EBI), the differing site left
 # out and listed, every other genotype the same as from the BAM
-CS=$W/cram37/inputs/input/clean_TOY000001/call_sites.tsv.gz
+CS=$(cdir cram37)/call_sites.tsv.gz
 read oc op oal < <(zcat $CS | sed -n 5p)
 python3 - $FASTA_GRCh37 $T/other37.fasta $oc $op $T/registry <<'EOF'
 import hashlib, os, sys
@@ -225,7 +228,7 @@ with open(out, "w") as f:
         open(os.path.join(reg, hashlib.md5(q.upper().encode()).hexdigest()), "wb").write(q.upper().encode())
 EOF
 samtools faidx $T/other37.fasta
-samtools view -C -T $T/other37.fasta -o $T/other37.cram $W/fastq37/inputs/input/aligned.bam && samtools index $T/other37.cram
+samtools view -C -T $T/other37.fasta -o $T/other37.cram $(one "$W/fastq37/inputs/input/align_*/aligned.bam") && samtools index $T/other37.cram
 # the registry is served over http, as EBI's is: sequences fetched once into the cache
 (cd $T/registry && exec python3 -m http.server 8897 > $T/registry_http.log 2>&1) & http_pid=$!
 sleep 1
@@ -233,7 +236,7 @@ if CRAM_REF_PATH="http://127.0.0.1:8897/%s" CRAM_REF_CACHE=$T/cram_cache bash $P
      $FASTA_GRCh37 $CS $T/g_other $T/other37.cram > $T/cram_otherref.log 2>&1 \
    && grep -q "made with another FASTA" $T/cram_otherref.log \
    && [[ $(tail -n +2 $T/other.vcf.gz.reference_differences.tsv | cut -f1,2) == "$oc"$'\t'"$op" ]] \
-   && diff <(bcftools query -f '%CHROM %POS %REF %ALT [%GT]\n' $W/cram37/inputs/input/clean_TOY000001/input.vcf.gz | grep -v "^$oc $op ") \
+   && diff <(bcftools query -f '%CHROM %POS %REF %ALT [%GT]\n' $(cdir cram37)/input.vcf.gz | grep -v "^$oc $op ") \
            <(bcftools query -f '%CHROM %POS %REF %ALT [%GT]\n' $T/other.vcf.gz) > /dev/null; then
   echo "PASS cram   made with another FASTA: read by checksum, 1 differing site left out, all other genotypes as from the BAM"
 else
@@ -278,13 +281,13 @@ kill $http_pid 2>/dev/null
 
 # ---- Round 66: gVCF input ----
 # (1) the gVCF the bam37 run made (bcftools style: 0/0 blocks with ALT ".")
-cp $W/bam37/inputs/input/gvcf/person.g.vcf.gz $T/person37.g.vcf.gz
+cp $(one "$W/bam37/inputs/input/gvcf_*/person.g.vcf.gz") $T/person37.g.vcf.gz
 run gvcf37       -- $T/person37.g.vcf.gz
 # (2) GATK style, from the bam38 run's gVCF: ALT <NON_REF> on every record, another
 #     sample name, chromosomes named 21/22 (the GRCh38 FASTA has chr21/chr22), and the
 #     0/0 block over one score site removed (as if it had no reads: it must be missing)
-read nc np < <(zcat $W/bam38/inputs/input/clean_TOY000001/call_sites.tsv.gz | sed -n 7p | cut -f1,2)
-python3 - $W/bam38/inputs/input/gvcf/person.g.vcf.gz $T/lab_gatk38.g.vcf "$nc" "$np" <<'EOF'
+read nc np < <(zcat $(cdir bam38)/call_sites.tsv.gz | sed -n 7p | cut -f1,2)
+python3 - $(one "$W/bam38/inputs/input/gvcf_*/person.g.vcf.gz") $T/lab_gatk38.g.vcf "$nc" "$np" <<'EOF'
 import gzip, sys
 src, out, nc, np_ = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 with gzip.open(src, "rt") as fi, open(out, "w") as fo:
@@ -310,7 +313,7 @@ with gzip.open(src, "rt") as fi, open(out, "w") as fo:
 EOF
 bgzip -f $T/lab_gatk38.g.vcf && tabix -f -p vcf $T/lab_gatk38.g.vcf.gz
 run gvcfgatk38   -- $T/lab_gatk38.g.vcf.gz
-G1=$W/bam38/inputs/input/clean_TOY000001/input.vcf.gz G2=$W/gvcfgatk38/inputs/input/clean_TOY000001/input.vcf.gz
+G1=$(cdir bam38)/input.vcf.gz G2=$(cdir gvcfgatk38)/input.vcf.gz
 if [[ -s $G2 ]] && grep -q "input: gvcf" $T/gvcfgatk38.log \
    && [[ $(bcftools query -i 'GT="mis"' -f '%CHROM:%POS\n' $G2) == "$nc:$np" ]] \
    && diff <(bcftools query -e "CHROM==\"$nc\" && POS==$np" -f '%CHROM %POS %REF %ALT [%GT]\n' $G1) \
@@ -320,10 +323,10 @@ else
   echo "FAIL gvcf   GATK-style gVCF (log: $T/gvcfgatk38.log)"; fail=1
 fi
 # (3) the joined gVCF is reused when the cleaning is made again (e.g. another PRS)
-rm -rf $W/gvcf37/inputs/input/clean_TOY000001
+rm -rf "$(cdir gvcf37)"
 bash $P/run_pipeline.sh gvcf37 input $T/person37.g.vcf.gz > $T/gvcf37_again.log 2>&1 || true
 if grep -q "gVCF: already joined for these files, reused" $T/gvcf37_again.log \
-   && [[ -s $W/gvcf37/inputs/input/clean_TOY000001/genotypes.pre_imputation.vcf.gz ]]; then
+   && [[ -s $(cdir gvcf37)/genotypes.pre_imputation.vcf.gz ]]; then
   echo "PASS gvcf   joined gVCF reused for a new cleaning"
 else
   echo "FAIL gvcf   joined gVCF not reused (log: $T/gvcf37_again.log)"; fail=1
@@ -360,8 +363,17 @@ fi
 
 # runs that must stop with a clear message
 expect_stop fastq_nobuild "FASTQ_ALIGN_BUILD is not set" bash $P/run_pipeline.sh fastq_nobuild input $X/person_R1.fastq.gz
-# Round 57: a cleaning made with the other DROP_AMBIGUOUS is not reused
-expect_stop vcf37_dropamb "another DROP_AMBIGUOUS" env DROP_AMBIGUOUS=yes bash $P/run_pipeline.sh vcf37 input $X/person_array_GRCh37.vcf
+# Round 57: a cleaning made with the other DROP_AMBIGUOUS is not reused; Round 71: it is
+# made in its own folder next to the first, which stays as it was
+c_no=$(cdir vcf37); m_no=$(md5sum < "$c_no/genotypes.pre_imputation.vcf.gz")
+if env DROP_AMBIGUOUS=yes bash $P/run_pipeline.sh vcf37 input $X/person_array_GRCh37.vcf > $T/vcf37_dropamb.log 2>&1 \
+   && [[ $(cdir vcf37) != "$c_no" ]] && [[ $(md5sum < "$c_no/genotypes.pre_imputation.vcf.gz") == "$m_no" ]] \
+   && ! grep -q "already done for this file" $T/vcf37_dropamb.log; then
+  echo "PASS clean  DROP_AMBIGUOUS=yes: a cleaning of its own, the first one kept"
+else
+  echo "FAIL clean  DROP_AMBIGUOUS=yes (log: $T/vcf37_dropamb.log)"; fail=1
+fi
+bash $P/run_pipeline.sh vcf37 input $X/person_array_GRCh37.vcf > $T/vcf37_back.log 2>&1 || { echo "FAIL run   vcf37 again"; fail=1; }
 expect_stop no_prs_id "PRS_ID is not set" env PRS_ID= bash $P/run_pipeline.sh no_prs_id input $X/person_array_GRCh38.vcf
 expect_stop two_files "more than one file matches" env WEIGHTS_DIR=$T/fx/weights_dup bash $P/run_pipeline.sh two_files input $X/person_array_GRCh38.vcf
 expect_stop no_columns "weight file has no column" env PRS_ID=mycustom bash $P/run_pipeline.sh no_columns input $X/person_array_GRCh38.vcf
@@ -387,7 +399,7 @@ reads = ("fastq", "bam", "cram", "gvcf")   # genotypes from reads (a gVCF too): 
 summary = {}
 for job in jobs:
     res = f"{T}/app/data/results/{job}/TOY000001/input"
-    clean = f"{T}/app/data/work/{job}/inputs/input/" + ("clean_TOY000001" if job.startswith(reads) else "clean")
+    clean = open(f"{T}/app/data/work/{job}/TOY000001/input/out/clean_dir").read().strip()
     try:
         out = subprocess.run(["bcftools", "query", "-f", "%CHROM\t%POS\t%REF\t%ALT[\t%GT]\n",
                               f"{clean}/genotypes.pre_imputation.vcf.gz"],
@@ -780,7 +792,7 @@ expect_stop method_bad "METHOD must be ours, pgsc or both" env METHOD=mine bash 
 # 2,351 in PGS003866: the PGS Catalog method must match them (no_oa) and give the same score
 zcat $T/fx/prs_weights/TOY000001_hmPOS_GRCh38.txt.gz | awk 'BEGIN {FS = OFS = "\t"} /^#/ || /^rsID/ {print; next}
   {n++; if (n <= 60) {io = ($5 == "A" ? "C/G" : "A/T"); $5 = ""; $11 = io} print}' | gzip > $T/noOA_hmPOS_GRCh38.txt.gz
-PGSC_MIN_OVERLAP=0 bash $P/pgsc_method.sh $T/pgsc_noOA $T/pgsc_noOA_final $W/vcf38/inputs/input/clean/genotypes.pre_imputation.vcf.gz \
+PGSC_MIN_OVERLAP=0 bash $P/pgsc_method.sh $T/pgsc_noOA $T/pgsc_noOA_final $(cdir vcf38)/genotypes.pre_imputation.vcf.gz \
   GRCh38 $T/noOA_hmPOS_GRCh38.txt.gz vcf38 pgsc_empirical > $T/pgsc_noOA.log 2>&1 || { echo "FAIL pgsc   no-other-allele run (log: $T/pgsc_noOA.log)"; fail=1; }
 python3 - "$T" <<'EOF' || fail=1
 import json, sys
@@ -839,7 +851,7 @@ EOF
 export PRS_ID=mycustom COL_CHR=CHR COL_POS=BP COL_EFFECT=A1 COL_OTHER=A2 COL_WEIGHT=BETA
 run plink38 -- $X/plink/person38.bed
 prs plink38
-if grep -q "already done for this file, reused" $T/plink38.log && grep -q "input type and build already worked out" $T/plink38.log; then
+if grep -q "already done for this file and these settings, reused" $T/plink38.log && grep -q "input type and build already worked out" $T/plink38.log; then
   echo "PASS reuse  plink38 with a second PRS: input check and cleaning reused"
 else
   echo "FAIL reuse  plink38 with a second PRS: cleaning not reused (log: $T/plink38.log)"; fail=1
@@ -849,7 +861,7 @@ if grep -q "PCA (no fill, this input's variants): reused" "$T/prs_plink38.log"; 
 else
   echo "FAIL reuse  plink38 with a second PRS: PCA not reused (log: $T/prs_plink38.log)"; fail=1
 fi
-expect_stop other_file "holds the cleaning of other files" bash $P/run_pipeline.sh plink38 input $X/person_array_GRCh38.vcf
+expect_stop other_file "is already used for other input files" bash $P/run_pipeline.sh plink38 input $X/person_array_GRCh38.vcf
 unset COL_CHR COL_POS COL_EFFECT COL_OTHER COL_WEIGHT; export PRS_ID=TOY000001
 python3 - "$T" <<'EOF' || fail=1
 import json, sys
@@ -863,4 +875,155 @@ print(f"{'PASS' if same else 'FAIL'} custom  non-PGS weight file (CHR BP A1 A2 B
       f"({b['variants']['used']} variants, file {b['prs']['weight_file']})")
 sys.exit(0 if same else 1)
 EOF
+# ---- Round 71 ----
+# (1) indels whose two alleles both match the genome: a deletion (REF = the longer
+# allele), unless the reference panel has the insertion. PGS Catalog's pgscatalog-match
+# compares the alleles exactly, in either order (refalt / altref), with no normalising,
+# and so do we since Round 72: the REF chosen here matters only for the 0/0 fill and
+# the calling sites; it must still be right. The matching file is the weights as written.
+D=$T/r71_indel; mkdir -p $D
+python3 - $D <<'EOF'
+import gzip, random, sys
+d = sys.argv[1]; R = random.Random(71)
+s = [R.choice("CG") for _ in range(1000)]        # no A/T, so the runs below stay as written
+s[99:102] = "CAG"            # 100: deletion C(AG) -> weights give C / CAG, no panel record
+s[198:201] = "GAA"           # 200: insertion A -> AA in a run of A, panel has A>AA
+s[299:301] = "GT"            # 300: deletion GT -> G, panel has GT>G
+s[399] = "C"                 # 400: a SNP C>G... kept away from the rest
+seq = "".join(s)
+open(f"{d}/g.fa", "w").write(">21\n" + "\n".join(seq[i:i + 60] for i in range(0, 1000, 60)) + "\n")
+with open(f"{d}/panel.vcf", "w") as fh:
+    fh.write("##fileformat=VCFv4.2\n##contig=<ID=21,length=1000>\n"
+             '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tP1\tP2\n"
+             "21\t200\t.\tA\tAA\t.\tPASS\t.\tGT\t0|1\t0|0\n21\t300\t.\tGT\tG\t.\tPASS\t.\tGT\t0|1\t1|1\n"
+             "21\t400\t.\tC\tG\t.\tPASS\t.\tGT\t0|1\t0|0\n")
+head = ("###PGS CATALOG SCORING FILE - TOY\n#format_version=2.0\n#pgs_id=TOY000071\n#trait_reported=toy\n#genome_build=GRCh37\n"
+        "chr_name\tchr_position\teffect_allele\tother_allele\teffect_weight{x}\n")
+rows = [("21", 100, "C", "CAG", 0.1), ("21", 200, "AA", "A", 0.2), ("21", 300, "GT", "G", 0.3), ("21", 400, "G", "C", 0.4)]
+for name, extra in (("w", ""), ("w_dom", "\tis_dominant")):
+    with open(f"{d}/{name}.txt", "w") as fh:
+        fh.write(head.format(x=extra))
+        for i, r in enumerate(rows):
+            fh.write("\t".join(map(str, r)) + ("\t" + ("True" if i == 3 else "False") if extra else "") + "\n")
+EOF
+samtools faidx $D/g.fa
+plink2 --vcf $D/panel.vcf --make-pgen vzs --out $D/panel > /dev/null 2>&1
+if python3 $P/prepare_score_sites.py $D/w.txt $D/g.fa GRCh37 $D/out 21 $D/panel > $D/out.log 2>&1; then
+  python3 - $D/out/score_variants.GRCh37.tsv <<'EOF' || fail=1
+import csv, sys
+rows = {r["pos_weight_file"]: r for r in csv.DictReader(open(sys.argv[1]), delimiter="\t")}
+want = {"100": ("CAG", "C", "alt", "deletion_assumed"),
+        "200": ("A", "AA", "alt", "insertion_reference_panel"),   # kept as written (Round 72: no left-aligning)
+        "300": ("GT", "G", "ref", "deletion_reference_panel"),
+        "400": ("C", "G", "alt", "")}
+ok = True
+for p, w in want.items():
+    r = rows.get(p, {})
+    got = (r.get("ref"), r.get("alt"), r.get("effect_is"), r.get("indel_ref_from"))
+    good = got == w and r.get("status") == "ok"
+    ok &= good
+    print(f"{'PASS' if good else 'FAIL'} indel  weight row at {p}: REF {got[0]} ALT {got[1]}, effect allele is {got[2]}"
+          f"{', from ' + got[3] if got[3] else ''}" + ("" if good else f" (want {w})"))
+sys.exit(0 if ok else 1)
+EOF
+else
+  echo "FAIL indel  prepare_score_sites.py stopped (log: $D/out.log)"; fail=1
+fi
+# (2) rows that are not a plain additive weight: stop, or left out with NON_ADDITIVE=drop
+expect_stop non_additive "not a plain additive weight" python3 $P/prepare_score_sites.py $D/w_dom.txt $D/g.fa GRCh37 $D/out_dom 21 $D/panel
+if NON_ADDITIVE=drop python3 $P/prepare_score_sites.py $D/w_dom.txt $D/g.fa GRCh37 $D/out_drop 21 $D/panel > $D/drop.log 2>&1 \
+   && [[ $(grep -c non_additive_not_scored $D/out_drop/score_variants.GRCh37.tsv) == 1 ]] \
+   && grep -q '"non_additive_rows_left_out": 1' $D/out_drop/prs_info.json; then
+  echo "PASS weights NON_ADDITIVE=drop: the dominant row is left out and counted"
+else
+  echo "FAIL weights NON_ADDITIVE=drop (log: $D/drop.log)"; fail=1
+fi
+# (3) a PRS ID that is the start of a longer one is not taken for it (TOY00000 is not TOY000001)
+expect_stop prs_prefix "no weight file with 'TOY00000' in its name" env PRS_ID=TOY00000 bash $P/run_pipeline.sh prefixcase input $X/person_array_GRCh37.vcf
+# (4) genotype quality: non-PASS records removed, low DP / GQ genotypes set to missing
+cat > $D/gq.vcf <<'EOF'
+##fileformat=VCFv4.2
+##contig=<ID=21,length=1000>
+##FILTER=<ID=LowQual,Description="low">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">
+##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="GQ">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	P
+21	10	.	C	G	50	PASS	.	GT:DP:GQ	0/1:30:50
+21	20	.	C	G	50	LowQual	.	GT:DP:GQ	0/1:30:50
+21	30	.	C	G	50	PASS	.	GT:DP:GQ	0/1:3:50
+21	40	.	C	G	50	.	.	GT:DP:GQ	1/1:30:5
+21	50	.	C	G	50	PASS	.	GT:DP:GQ	0/1:.:.
+EOF
+got=$(bash -c "source $P/lib.sh; MIN_DP=10 MIN_GQ=20 VCF_REQUIRE_PASS=yes genotype_qc $D/gq.vcf $D/gq.bcf" 2>&1)
+gts=$(bcftools query -f '%POS:[%GT]\n' $D/gq.bcf 2>&1 | paste -sd ' ')
+if [[ $got == "1 0 2" && $gts == "10:0/1 30:./. 40:./. 50:0/1" ]]; then
+  echo "PASS gtqc  FILTER not PASS removed; DP < 10 and GQ < 20 set missing; no DP/GQ kept ($gts)"
+else
+  echo "FAIL gtqc  got counts '$got', genotypes '$gts'"; fail=1
+fi
+# (5) FASTQ: lanes are paired by name and read as one sample; files that do not pair stop
+A=$D/fq; mkdir -p $A
+zcat $X/person_R1.fastq.gz | awk "NR <= 16000" > $A/all_R1.fastq; zcat $X/person_R2.fastq.gz | awk "NR <= 16000" > $A/all_R2.fastq   # awk, not head: no SIGPIPE under pipefail
+head -8000 $A/all_R1.fastq | gzip > $A/s_L001_R1_001.fastq.gz; tail -8000 $A/all_R1.fastq | gzip > $A/s_L002_R1_001.fastq.gz
+head -8000 $A/all_R2.fastq | gzip > $A/s_L001_R2_001.fastq.gz; tail -8000 $A/all_R2.fastq | gzip > $A/s_L002_R2_001.fastq.gz
+# the lanes in a mixed order: pairing goes by name
+if bash $P/02_align_fastq.sh $A/lanes.bam S $FASTA_GRCh37 $A/s_L002_R2_001.fastq.gz $A/s_L001_R1_001.fastq.gz \
+     $A/s_L002_R1_001.fastq.gz $A/s_L001_R2_001.fastq.gz > $A/lanes.log 2>&1 \
+   && bash $P/02_align_fastq.sh $A/one.bam S $FASTA_GRCh37 $A/all_R1.fastq $A/all_R2.fastq > $A/one.log 2>&1 \
+   && [[ $(samtools view -c -F 0x900 $A/lanes.bam) == 8000 ]] \
+   && diff <(samtools view -F 0x900 $A/lanes.bam | cut -f1-9 | sort) <(samtools view -F 0x900 $A/one.bam | cut -f1-9 | sort) > /dev/null \
+   && grep -q '"properly_paired_fraction"' $A/lanes.flagstat.json; then
+  echo "PASS fastq  two lanes (R1/R2 by name, given out of order) = the same reads in one pair of files"
+else
+  echo "FAIL fastq  lanes (logs: $A/lanes.log $A/one.log)"; fail=1
+fi
+expect_stop fastq_unpaired "do not pair up" bash $P/02_align_fastq.sh $A/x.bam S $FASTA_GRCh37 $A/s_L001_R1_001.fastq.gz $A/s_L002_R1_001.fastq.gz $A/s_L001_R2_001.fastq.gz
+cp $A/all_R1.fastq $A/a.fastq; cp $A/all_R2.fastq $A/b.fastq; cp $A/all_R1.fastq $A/c.fastq
+expect_stop fastq_untagged "have no R1/R2" bash $P/02_align_fastq.sh $A/x.bam S $FASTA_GRCh37 $A/a.fastq $A/b.fastq $A/c.fastq
+# (6) BAM files of two different samples (@RG SM) stop
+B37=$(one "$W/fastq37/inputs/input/align_*/aligned.bam")
+samtools view -H $B37 | sed 's/SM:[^\t]*/SM:OTHER/' > $D/h.sam
+samtools reheader $D/h.sam $B37 > $D/other_sm.bam && samtools index $D/other_sm.bam
+expect_stop two_samples "different samples in their read groups" bash $P/run_pipeline.sh twosm input $B37 $D/other_sm.bam
+# (7) two runs on the same input at the same time: one waits for the other's lock, both
+# finish, one cleaning is made and the results are the same as a run alone
+cp $X/person_array_GRCh37.vcf $D/conc.vcf
+for i in 1 2; do (bash $P/run_pipeline.sh conc input $D/conc.vcf > $T/conc$i.log 2>&1 && bash $P/12_score_prs.sh conc input >> $T/conc$i.log 2>&1; echo $? > $T/conc$i.rc) & done
+# a third, at the same time, with another PRS on the same input file (other job folders, shared input folder)
+(env PRS_ID=mycustom COL_CHR=CHR COL_POS=BP COL_EFFECT=A1 COL_OTHER=A2 COL_WEIGHT=BETA bash $P/run_pipeline.sh conc input $D/conc.vcf > $T/conc3.log 2>&1; echo $? > $T/conc3.rc) &
+wait
+n_clean=$(ls -d $W/conc/inputs/input/clean_*/ 2>/dev/null | wc -l)
+if [[ $(cat $T/conc1.rc) == 0 && $(cat $T/conc2.rc) == 0 && $(cat $T/conc3.rc) == 0 ]] \
+   && grep -q "waiting: another run" $T/conc1.log $T/conc2.log \
+   && [[ $n_clean == 1 ]] \
+   && cmp -s <(python3 -c "import json;r=json.load(open('$R/conc/TOY000001/input/prs/prs_result.json'));print(r['tools']['plink2']['sets']['ALL']['person_raw_score'])") \
+             <(python3 -c "import json;r=json.load(open('$R/vcf37/TOY000001/input/prs/prs_result.json'));print(r['tools']['plink2']['sets']['ALL']['person_raw_score'])"); then
+  echo "PASS conc   3 runs at once on one input: all finished, one waited for the lock, one cleaning shared by both PRS, score = the run alone"
+else
+  echo "FAIL conc   concurrent runs (logs: $T/conc1.log $T/conc2.log $T/conc3.log; cleanings: $n_clean)"; fail=1
+fi
+# (8) sample QC: qc.json in the results; a flag shows in prs_result.json; QC_ACTION=stop stops
+if python3 - "$R" <<'EOF'
+import json, sys
+R = sys.argv[1]
+for job in ("vcf37", "bam37", "gvcf37"):
+    q = json.load(open(f"{R}/{job}/TOY000001/input/qc.json"))
+    assert "flags" in q and q["samples"][0]["call_rate"] > 0.5, job
+q = json.load(open(f"{R}/bam37/TOY000001/input/qc.json"))
+assert q["reads"]["mapped_fraction"] > 0.9 and "site_depth" in q and "het_allele_balance" in q, q.keys()
+EOF
+then echo "PASS qc     qc.json written (genotypes; reads: mapped fraction, depth, allele balance)"
+else echo "FAIL qc     qc.json"; fail=1; fi
+cp $X/missing_one.vcf $D/qcflag.vcf
+run qcflag QC_MAX_MISSING=0 -- $D/qcflag.vcf
+prs qcflag
+if grep -q "Sample QC flag: missing genotypes" $R/qcflag/TOY000001/input/prs/prs_result.json; then
+  echo "PASS qc     a sample QC flag is shown in prs_result.json"
+else
+  echo "FAIL qc     the sample QC flag is not in prs_result.json"; fail=1
+fi
+expect_stop qc_stop "sample QC flags (QC_ACTION=stop)" env QC_MAX_MISSING=0 QC_ACTION=stop bash $P/run_pipeline.sh qcflag input $D/qcflag.vcf
+
 echo; [[ $fail == 0 ]] && echo "ALL CODE TESTS PASSED" || { echo "SOME CODE TESTS FAILED"; exit 1; }

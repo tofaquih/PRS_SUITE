@@ -3,20 +3,31 @@
 # whole-genome gVCF made once per input (Round 66, user decision):
 #   1. whole-genome gVCF (GVCF_DIR/person.g.vcf.gz), made once and reused by every PRS:
 #      chromosomes 1-22 (CHROMS), THREADS chromosomes at a time, each:
-#        samtools view -u FILE CHROM     the reads of that chromosome
-#        bcftools mpileup --gvcf 0       pileup at every position with reads
-#        bcftools call -m --gvcf 0       variants, and 0/0 stretches as reference blocks
+#        samtools view -u FILE CHROM     the reads of that chromosome (also counted by
+#                                        samtools stats for the read QC, Round 71)
+#        bcftools mpileup -q CALL_MIN_MAPQ -Q CALL_MIN_BASEQ --gvcf 0,MIN_DP
+#                                        pileup at every position with reads; reads with a
+#                                        low mapping quality and bases with a low quality
+#                                        are not counted (Round 71)
+#        bcftools call -m -a FORMAT/GQ --gvcf 0,MIN_DP
+#                                        variants (with GQ), and 0/0 stretches as reference
+#                                        blocks, split where the depth crosses MIN_DP so a
+#                                        block's DP (its lowest) holds for every site in it
 #      the chromosomes joined with bcftools concat; one sample -> named "person"
 #      (not the read group's name, Round 63)
+#      and read_qc.json (prs_helpers.py read_qc: samtools stats + idxstats)
 #   2. the genotypes at the sites from the gVCF (gvcf_at_sites, lib.sh): a site in a
 #      0/0 block is 0/0 with the site's alleles, a site with no reads is missing
+#      (genotypes below MIN_DP / MIN_GQ are set to missing in cleaning, 07)
+# Several BAM/CRAM files must name one sample (@RG SM) or none: they are one person.
+# GVCF_DIR is built under a lock (runs at the same time wait for it, Round 71).
 # Standard tools only:
 #   samtools quickcheck              file intact
 #   samtools view -H / dict          CRAM: the sequences it was compressed against
 #                                    (M5 checksums) compared with this FASTA's, chromosomes 1-22
 # Usage: 03_call_genotypes_from_bam.sh OUT_VCF_GZ FASTA SITES_TSV_GZ GVCF_DIR BAM|CRAM [...]
 #   SITES_TSV_GZ  CHROM POS REF,ALT (bgzipped, tabix-indexed, chromosome names as the FASTA)
-#   GVCF_DIR      where the whole-genome gVCF is kept (data/work/CASE/inputs/LABEL/gvcf)
+#   GVCF_DIR      where the whole-genome gVCF is kept (data/work/CASE/inputs/LABEL/gvcf_KEY)
 source "$(dirname "$0")/lib.sh"
 
 out=$1; fasta=$2; sites=$3; gdir=$4; shift 4
@@ -101,18 +112,24 @@ for f in "$@"; do
       [[ -s $c ]] && continue
       log "$sn: fetching its reference sequence ($m5) from ${CRAM_REF_PATH%%/%s*} (first time only)"
       mkdir -p "$(dirname "$c")"
-      curl -fsS --retry 3 -o "$c.tmp" "${CRAM_REF_PATH//%s/$m5}" || die "$sn: could not download $m5 (curl failed; internet needed the first time)"
-      [[ $(md5sum < "$c.tmp" | cut -d' ' -f1) == "$m5" ]] || { rm -f "$c.tmp"; die "$sn: downloaded sequence does not match its M5 $m5"; }
-      mv "$c.tmp" "$c"
+      ct=$(mktemp "$c.tmp.XXXXXX")   # own temp file: runs at the same time never mix their downloads
+      curl -fsS --retry 3 -o "$ct" "${CRAM_REF_PATH//%s/$m5}" || { rm -f "$ct"; die "$sn: could not download $m5 (curl failed; internet needed the first time)"; }
+      [[ $(md5sum < "$ct" | cut -d' ' -f1) == "$m5" ]] || { rm -f "$ct"; die "$sn: downloaded sequence does not match its M5 $m5"; }
+      mv -f "$ct" "$c"
     done < <(awk -F'\t' '$2 != ""' <<< "$file_m5")
   fi
   rd_ref+=(own); rd_m5+=("$file_m5")
 done
 export REF_CACHE="$CRAM_REF_CACHE/%2s/%2s/%s" REF_PATH="$CRAM_REF_CACHE/%2s/%2s/%s:$CRAM_REF_PATH"
+# one person (Round 71): the files' read groups name one sample at most; mpileup would
+# make one sample per name, and the run would stop later as "N people"
+n_sm=$(for f in "$@"; do samtools view -H "$f" | awk -F'\t' '/^@RG/ {for (i = 2; i <= NF; i++) if ($i ~ /^SM:/) print substr($i, 4)}'; done | sort -u | wc -l)
+(( n_sm <= 1 )) || die "the read files name $n_sm different samples in their read groups (@RG SM); upload one person's reads (if they are one person, give them one sample name: samtools addreplacerg / reheader)"
 
 # ---- 1. the whole-genome gVCF, once per input (key: the files and the FASTA) ----
 gvcf="$gdir/person.g.vcf.gz"
-gkey=$(python3 -c "import json,sys; print(json.dumps({'files': sys.argv[2:], 'fasta': sys.argv[1]}))" "$fasta" "$@")
+gkey=$(cache_key fasta="$fasta" CHROMS="$CHROMS" MIN_DP="$MIN_DP" CALL_MIN_MAPQ="$CALL_MIN_MAPQ" CALL_MIN_BASEQ="$CALL_MIN_BASEQ" -- "$@")
+lock "$gdir.lock" "the whole-genome gVCF of these reads"
 if [[ -s "$gdir/done.json" && $(cat "$gdir/done.json") == "$gkey" ]]; then
   log "whole-genome gVCF: already made for these files, reused"
 else
@@ -129,10 +146,12 @@ else
     for i in "${!rd_f[@]}"; do
       opt=(); [[ ${rd_ref[i]} == fasta ]] && opt=(-T "$fasta")
       mkfifo "$o.reads$i"; src+=("$o.reads$i")
-      samtools view -u "${opt[@]}" "${rd_f[i]}" "$c" > "$o.reads$i" 2>> "$o.view.log" & pids+=($!)
+      # the reads go to mpileup through the pipe and, on the way, to samtools stats
+      { samtools view -u "${opt[@]}" "${rd_f[i]}" "$c" 2>> "$o.view.log" | tee "$o.reads$i" \
+          | samtools stats - > "$o.stats$i" 2>> "$o.view.log"; } & pids+=($!)
     done
-    bcftools mpileup -f "$fasta" -a AD,DP --gvcf 0 "${src[@]}" -Ou 2> "$o.mpileup.log" \
-      | bcftools call -m --gvcf 0 -Oz -o "$o.raw.g.vcf.gz" 2> "$o.call.log" || ok=no
+    bcftools mpileup -f "$fasta" -a AD,DP -q "$CALL_MIN_MAPQ" -Q "$CALL_MIN_BASEQ" --gvcf "0,$MIN_DP" "${src[@]}" -Ou 2> "$o.mpileup.log" \
+      | bcftools call -m -a FORMAT/GQ --gvcf "0,$MIN_DP" -Oz -o "$o.raw.g.vcf.gz" 2> "$o.call.log" || ok=no
     if [[ $ok == no ]]; then for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; fi
     for p in "${pids[@]}"; do wait "$p" || ok=no; done
     rm -f "$o".reads*
@@ -163,10 +182,18 @@ else
   bcftools concat "${parts[@]}" -Oz -o "$gvcf" 2> "$gdir/concat.log" \
     || { tail -15 "$gdir/concat.log" >&2; die "bcftools could not join the chromosomes' gVCFs"; }
   index_vcf "$gvcf"
-  rm -rf "$gdir/chr" "$gdir/concat.log"
+  # read QC (Round 71): the chromosomes' samtools stats, and samtools idxstats of each file
+  # (mapped/unmapped reads, X and Y for the sex); idxstats that cannot be read are left out
+  idxs=()
+  for i in "${!rd_f[@]}"; do
+    samtools idxstats "${rd_f[i]}" > "$gdir/idxstats$i.tsv" 2>/dev/null && idxs+=("$gdir/idxstats$i.tsv") || rm -f "$gdir/idxstats$i.tsv"
+  done
+  python3 "$PIPELINE_DIR/prs_helpers.py" read_qc "$gdir/read_qc.json" "$fasta.fai" "$gdir"/chr/*.stats* -- "${idxs[@]}"
+  rm -rf "$gdir/chr" "$gdir/concat.log" "$gdir"/idxstats*.tsv
   echo "$gkey" > "$gdir/done.json"      # written last: marks the gVCF as complete
   log "whole-genome gVCF written: $(bcftools index -n "$gvcf") records ($(du -h "$gvcf" | cut -f1))"
 fi
+unlock "$gdir.lock"
 
 # ---- 2. the genotypes at the sites ----
 # A CRAM made with another FASTA: sites where our FASTA's base differs from the CRAM's

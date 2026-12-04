@@ -9,9 +9,10 @@ score-site files the pipeline uses (Round 54, user decision: established tools).
    (lift_weight_positions.py) gets HmPOS_build = this build in its header.
 2. The variants it writes are used for two jobs, kept apart:
    - matching to the person: done later by pgscatalog-match (12_score_prs.sh), on
-     scorefile_match.<build>.txt.gz = the formatted file, with indels of rows that
-     have both alleles left-aligned against the FASTA (bcftools norm), the form the
-     person's data gets in cleaning, so the same indel has the same position;
+     scorefile_match.<build>.txt.gz = the formatted file as written (Round 72: as PGS
+     Catalog, nothing is left-aligned; pgscatalog-match compares the alleles exactly,
+     in either order and on either strand, so a deletion written C / CAG matches the
+     person's record CAG>C);
    - genome positions for calling (BAM/CRAM), the 0/0 fill and the coverage report:
      REF = the FASTA base (samtools faidx); ALT = the weight file's other allele, or
      for rows without one (other_allele empty) the effect allele when it is not the
@@ -22,7 +23,9 @@ Writes, into OUT_DIR:
   scorefile_match.<build>.txt.gz  the formatted variants for pgscatalog-match
   score_variants.<build>.tsv   one row per weight-file variant with its status
                                (ok, other_allele_unknown, no_position_in_<build>,
-                               chromosome_not_used, alleles_do_not_match_<build>_reference)
+                               chromosome_not_used, alleles_do_not_match_<build>_reference,
+                               non_additive_not_scored); indel_ref_from says how an
+                               indel's REF was decided when both alleles match the genome
   score_sites.<build>.tsv.gz   CHROM POS REF,ALT (+ tabix index), FASTA chromosome names
   score_sites.<build>.txt      CHROM<TAB>POS
   prs_info.json                the weight file's "#key=value" header lines, file name,
@@ -178,28 +181,6 @@ def panel_alleles(refpop, sites, out_dir):
     return out
 
 
-def left_align_indels(variants, fasta, fai_name, work):
-    """Left-align and trim usable indels with bcftools norm (as cleaning does
-    to the person's data). REF/ALT keep their roles, so effect_is stays valid."""
-    indels = [v for v in variants if v["status"] == "ok" and len(v["ref"]) != len(v["alt"])]
-    if not indels:
-        return
-    contigs = "".join(f"##contig=<ID={n}>\n" for n in fai_name.values())
-    tmp = work / "indels.vcf"
-    with open(tmp, "w") as fh:
-        fh.write("##fileformat=VCFv4.2\n" + contigs + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
-        for v in sorted(indels, key=lambda v: (fai_name[v["chrom"]], int(v["pos"]))):
-            fh.write(f"{fai_name[v['chrom']]}\t{v['pos']}\t{v['row']}\t{v['ref']}\t{v['alt']}\t.\t.\t.\n")
-    out = subprocess.run(f"bcftools sort {tmp} | bcftools norm -f {fasta} -c x - | bcftools query -f '%ID\\t%POS\\t%REF\\t%ALT\\n'",
-                         shell=True, check=True, capture_output=True, text=True).stdout
-    tmp.unlink()
-    by_row = {str(v["row"]): v for v in indels}
-    for l in out.splitlines():
-        row, pos, ref, alt = l.split("\t")
-        v = by_row[row]
-        v["pos"], v["ref"], v["alt"] = pos, ref, alt
-
-
 def main(weights, fasta, build, out_dir, chroms, refpop):
     used = {c.replace("chr", "") for c in chroms.split()}
     out_dir = Path(out_dir)
@@ -208,6 +189,23 @@ def main(weights, fasta, build, out_dir, chroms, refpop):
     col = columns(header)
     fhead, frows = run_format(pgs_format_input(weights, meta, header, rows, col, build, out_dir), build, out_dir)
     raw = [dict(zip(header, r)) for r in rows]
+    # rows that are not a plain additive weight (dominant/recessive, haplotype, dosage
+    # weights, interaction): neither method scores them as written (both use the additive
+    # score file pgscatalog-match writes), so the run stops unless NON_ADDITIVE=drop
+    special = ("is_haplotype", "is_diplotype", "is_dominant", "is_recessive",
+               "dosage_0_weight", "dosage_1_weight", "dosage_2_weight", "is_interaction")
+    def non_additive(r):
+        return [c for c in special if c in header and (r.get(c) or "").strip().lower() not in ("", "false", "0", "na")]
+    flagged = {i for i, r in enumerate(raw) if non_additive(r)}
+    not_applied = {c: sum(1 for r in raw if c in non_additive(r)) for c in special if c in header}
+    mode = os.environ.get("NON_ADDITIVE", "stop")
+    if mode not in ("stop", "drop"):
+        sys.exit(f"NON_ADDITIVE must be stop or drop (got '{mode}')")
+    if flagged and mode == "stop":
+        sys.exit(f"the weight file has {len(flagged)} rows that are not a plain additive weight "
+                 f"({', '.join(f'{c}: {n}' for c, n in not_applied.items() if n)}); this pipeline scores only "
+                 "additive weights. Set NON_ADDITIVE=drop to score the file without those rows "
+                 "(they are listed with status non_additive_not_scored).")
 
     # FASTA chromosome names, keyed by the name without "chr" (handles 1 vs chr1)
     fai_name = {l.split("\t")[0].replace("chr", ""): l.split("\t")[0] for l in open(str(fasta) + ".fai")}
@@ -224,8 +222,10 @@ def main(weights, fasta, build, out_dir, chroms, refpop):
              "chrom": chrom, "pos": pos, "pos_weight_file": pos, "effect_allele": ea, "other_allele": oa,
              "effect_weight": f["effect_weight"], "ref": "", "alt": "", "effect_is": "",
              "weight_strand_flipped": "no", "ambiguous": "no", "status": "",
-             "other_allele_from": "weights" if oa else "", "_infer": infer}
-        if not pos.isdigit() or chrom not in fai_name:
+             "other_allele_from": "weights" if oa else "", "indel_ref_from": "", "_infer": infer}
+        if i in flagged:
+            v["status"] = "non_additive_not_scored"
+        elif not pos.isdigit() or chrom not in fai_name:
             v["status"] = "no_position_in_" + build
         elif chrom not in used:
             v["status"] = "chromosome_not_used"
@@ -244,7 +244,11 @@ def main(weights, fasta, build, out_dir, chroms, refpop):
     # The panel is read first so the genome bases for its alleles' lengths are fetched too
     # (an indel's REF can be longer than the effect allele).
     noa = {(v["chrom"], int(v["pos"])) for v in variants if not v["status"] and not v["other_allele"]}
-    panel = panel_alleles(refpop, noa, out_dir) if noa else {}
+    # indel rows: the panel also tells a deletion from an insertion when both alleles
+    # match the genome (see below)
+    indel_pos = {(v["chrom"], int(v["pos"])) for v in variants
+                 if not v["status"] and v["other_allele"] and len(v["effect_allele"]) != len(v["other_allele"])}
+    panel = panel_alleles(refpop, noa | indel_pos, out_dir) if noa | indel_pos else {}
     for (c, p), recs in panel.items():
         for r_, a_ in recs:
             regions.add((fai_name[c], p, len(r_)))
@@ -286,7 +290,25 @@ def main(weights, fasta, build, out_dir, chroms, refpop):
             v["ambiguous"] = "yes"
         e_ref = bases.get((chrom, p, len(ea))) == ea
         o_ref = bases.get((chrom, p, len(oa))) == oa
-        if o_ref and not e_ref:
+        if e_ref and o_ref and len(ea) != len(oa):
+            # Both alleles match the genome: a deletion written as in a VCF (REF = the longer
+            # allele, the shorter one is its first base(s)), or an insertion that repeats the
+            # bases after it (e.g. A>AA in a run of A). Matching does not need to know:
+            # pgscatalog-match takes either order (refalt / altref) against the person's
+            # record (Round 72, both methods). REF is needed only for the 0/0 fill (a 0/0
+            # means two copies of REF) and the calling sites. The reference panel's record
+            # decides; without one, a deletion is assumed (every VCF deletion matches the
+            # genome with both alleles).
+            longer, shorter = (ea, oa) if len(ea) > len(oa) else (oa, ea)
+            recs = panel.get((v["chrom"], p), [])
+            is_del, is_ins = (longer, shorter) in recs, (shorter, longer) in recs
+            if is_ins and not is_del:
+                v["ref"], v["alt"], v["indel_ref_from"] = shorter, longer, "insertion_reference_panel"
+            else:
+                v["ref"], v["alt"] = longer, shorter
+                v["indel_ref_from"] = "deletion_reference_panel" if is_del else "deletion_assumed"
+            v["effect_is"] = "ref" if ea == v["ref"] else "alt"
+        elif o_ref and not e_ref:
             v["ref"], v["alt"], v["effect_is"] = oa, ea, "alt"
         elif e_ref and not o_ref:
             v["ref"], v["alt"], v["effect_is"] = ea, oa, "ref"
@@ -302,27 +324,17 @@ def main(weights, fasta, build, out_dir, chroms, refpop):
         else:
             v["status"] = "alleles_do_not_match_" + build + "_reference"
 
-    # every usable indel left-aligned, as cleaning does to the person's data (also rows
-    # whose other allele came from the panel: the panel does not normalise its indels)
-    left_align_indels(variants, fasta, fai_name, out_dir)
-
-    # the formatted variants for pgscatalog-match; usable indels written at their
-    # left-aligned position with both alleles, so they match the person's normalised record
-    by_row = {v["row"]: v for v in variants}
+    # the formatted variants for pgscatalog-match, exactly as pgscatalog-format wrote them
+    # (Round 72): no indel moved, rows without an other allele left without one
+    # (pgscatalog-match's no_oa matching, as in pgsc_calc)
     with gzip.open(out_dir / f"scorefile_match.{build}.txt.gz", "wt") as fh:
         fh.write("\t".join(fhead) + "\n")
         for f in frows:
-            v = by_row[int(f["row_nr"]) + 1]
-            if v["status"] == "ok" and len(v["ref"]) != len(v["alt"]):
-                f = dict(f)
-                f["chr_position"] = v["pos"]
-                f["effect_allele"], f["other_allele"] = ((v["ref"], v["alt"]) if v["effect_is"] == "ref"
-                                                         else (v["alt"], v["ref"]))
             fh.write("\t".join(f[k] for k in fhead) + "\n")
 
     cols = ["row", "rsID", "chrom", "pos", "pos_weight_file", "effect_allele", "other_allele",
             "effect_weight", "ref", "alt", "effect_is", "weight_strand_flipped", "ambiguous", "status",
-            "other_allele_from"]
+            "other_allele_from", "indel_ref_from"]
     with open(out_dir / f"score_variants.{build}.tsv", "w") as fh:
         fh.write("\t".join(cols) + "\n")
         for v in variants:
@@ -343,13 +355,10 @@ def main(weights, fasta, build, out_dir, chroms, refpop):
     info = dict(meta)
     info["weight_file"] = Path(weights).name
     info["columns_used"] = col
-    # columns this pipeline does NOT apply (scored as a plain additive weight);
-    # recorded so a score that needs them is noticed
-    special = ("is_haplotype", "is_diplotype", "is_dominant", "is_recessive",
-               "dosage_0_weight", "dosage_1_weight", "dosage_2_weight", "is_interaction")
-    info["columns_not_applied"] = {
-        c: sum(1 for r in raw if (r.get(c) or "").strip().lower() not in ("", "false", "0", "na"))
-        for c in special if c in header}
+    # columns this pipeline does NOT apply: rows with them stop the run, or with
+    # NON_ADDITIVE=drop are left out (status non_additive_not_scored)
+    info["columns_not_applied"] = not_applied
+    info["non_additive_rows_left_out"] = len(flagged)
     json.dump(info, open(out_dir / "prs_info.json", "w"), indent=2)
 
     counts = {}

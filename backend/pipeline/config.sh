@@ -158,6 +158,38 @@ export INPUT_BUILD   # read by the Python build check
 # FASTQ/BAM input is never affected (genotyped directly on the reference strand).
 : "${DROP_AMBIGUOUS:=no}"
 
+# ---- Genotype quality (Round 71) ---------------------------------------------
+# VCF/gVCF input: records whose FILTER is not PASS (or ".") are removed.
+#   yes (default) = remove them; no = keep every record.
+: "${VCF_REQUIRE_PASS:=yes}"
+# A genotype with depth (FORMAT/DP) below MIN_DP or quality (FORMAT/GQ) below MIN_GQ is
+# set to missing (scored from the reference frequency, never as 0/0), where the file has
+# those fields (array files usually have neither: nothing changes for them).
+# For reads (BAM/CRAM/FASTQ) the gVCF's 0/0 blocks are also split at MIN_DP, so a block's
+# depth (its lowest) describes the sites inside it.
+: "${MIN_DP:=10}"
+: "${MIN_GQ:=20}"
+# Reads used when calling BAM/CRAM/FASTQ: minimum mapping quality and base quality.
+: "${CALL_MIN_MAPQ:=20}"
+: "${CALL_MIN_BASEQ:=20}"
+
+# ---- Weight files ---------------------------------------------------------------
+# Rows that are not a plain additive weight (is_dominant, is_recessive, is_haplotype,
+# is_diplotype, is_interaction, dosage_N_weight): stop (default) = the run stops;
+# drop = they are left out (status non_additive_not_scored) and the rest is scored.
+: "${NON_ADDITIVE:=stop}"
+export NON_ADDITIVE
+
 # ---- Sample QC ----------------------------------------------------------------
-# Paper thresholds, used only to FLAG in the report. Nothing is removed.
-: "${QC_MAX_MISSING:=0.05}"
+# Thresholds used to FLAG the result (qc.json, prs_result.json, the web page).
+: "${QC_MAX_MISSING:=0.05}"          # paper's missingness limit (call rate at the sites)
+: "${QC_MAX_HET_AB_OUTSIDE:=0.2}"    # heterozygous calls with ALT read fraction outside 0.25-0.75
+                                     # (contamination / artefacts; needs FORMAT/AD)
+: "${QC_MIN_MAPPED:=0.9}"            # reads: mapped fraction
+: "${QC_MAX_DUPLICATES:=0.3}"        # reads: duplicate fraction
+: "${QC_MIN_SITE_DEPTH:=$MIN_DP}"    # reads: median depth at the score and PCA sites
+# Expected sex (male/female; empty = not checked): a different inferred sex is flagged
+# (sample swap). Sex is inferred from chromosome X (VCF/gVCF) or X read depth (reads).
+: "${EXPECTED_SEX:=}"
+# warn (default) = flags are reported, the PRS is still made; stop = the run stops on a flag.
+: "${QC_ACTION:=warn}"

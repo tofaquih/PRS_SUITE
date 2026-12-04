@@ -394,6 +394,24 @@ function variantsRows(row, m) {
     (fp ? line("filled as 0/0 at PCA sites", n0(fp["filled_0/0"])) : "") +
     (fs ? line("&nbsp;&nbsp;already in the file / removed by cleaning (not filled)", `${n0(fs.in_cleaned_vcf)} / ${n0(fs.in_original_but_removed_by_cleaning_not_filled)}`) : "");
 }
+// sample QC of the input (qc.json, Round 71): flags as warnings, the main numbers as one line
+function qcBlock(row, res) {
+  const q = row.qc || res?.qc;
+  if (!q) return "";
+  const s = q.samples?.[0] || {}, r = q.reads || {};
+  const parts = [s.call_rate != null ? `call rate ${f(s.call_rate * 100)}%` : "",
+    s.heterozygosity != null ? `heterozygosity ${f(s.heterozygosity, 3)}` : "",
+    q.site_depth?.median_DP != null ? `median depth ${f(q.site_depth.median_DP, 0)}` : "",
+    r.mapped_fraction != null ? `mapped ${f(r.mapped_fraction * 100)}%` : "",
+    r.duplicate_fraction != null ? `duplicates ${f(r.duplicate_fraction * 100)}%` : "",
+    q.sex?.inferred ? `inferred sex ${esc(q.sex.inferred)}` : ""].filter(Boolean);
+  return `<div class="small">Sample QC ${q.passed ? `<span class="ok">no flags</span>` : `<span class="bad">${q.flags.length} flag(s)</span>`}: ${parts.join(" · ")}</div>` +
+    (q.notes || []).map((x) => `<div class="small">${esc(x)}</div>`).join("");
+}
+function qcFlags(row) {
+  const q = row.qc || row.result?.qc;
+  return (q?.flags || []).map((x) => `<div class="warn">Sample QC flag: ${esc(x)}</div>`).join("");
+}
 function tile(row, m, width) {
   const v = view(row, m);
   if (!v) return "";
@@ -413,6 +431,7 @@ function tile(row, m, width) {
     <div class="result"><span>z <b>${f(v.z, 2)}</b></span><span>percentile <b>${f(v.pct)}</b></span><span>${badge(v.band)}</span>
     ${m.src === "pgsc" ? `<span class="small">closest population ${esc(v.p.closest_population)}${v.p.low_confidence ? " (low confidence)" : ""}</span>` : ""}</div>
     ${out?.length ? `<div class="warn">The person is outside the ${esc(m.set)} reference people's range on ${out.map(esc).join(", ")}: this fit extrapolates there.</div>` : ""}
+    ${qcFlags(row)}
     ${plot(row, m, width)}
     <details class="more" data-det="${esc(`${row.key}|${m.id}`)}" ${state.det[`${row.key}|${m.id}`] ? "open" : ""}><summary>Details</summary><div class="body">
       <div class="how">${how(row, m, v)}</div>
@@ -420,10 +439,11 @@ function tile(row, m, width) {
         <tr><td>plink2 and PRSice-2 give the same raw score</td><td class="num">${agree}</td></tr></tbody></table>
       <table class="tt"><thead><tr><th>Score variants (${m.src === "pgsc" ? "PGS Catalog method" : "our method"})</th><th></th></tr></thead><tbody>${variantsRows(row, m)}</tbody></table>
       ${cov ? `<div class="small">Cleaned file: ${n0(cov.called)} of ${n0(row.coverage_report.score_variants_in_weight_file)} weight-file variants called (${f(cov.called_pct_of_weight_file)}%).</div>` : ""}
-      ${(res?.notes || []).map((n) => `<div class="warn">${esc(n)}</div>`).join("")}
+      ${qcBlock(row, res)}
+      ${(res?.notes || []).filter((n) => !n.startsWith("Sample QC flag:")).map((n) => `<div class="warn">${esc(n)}</div>`).join("")}
       ${res ? `<div class="small">Weight file: ${esc(res.prs?.weight_file)}${res.prs?.citation ? " · " + esc(res.prs.citation) : ""}</div>
       <div class="small">Bands: ${esc(res.band_rule)}</div>` : ""}
-      <div class="small">Result folders: ${esc([row.ours_run, row.pgsc_ru].filter(Boolean).join(", "))}</div>
+      <div class="small">Result folders: ${esc([row.ours_run, row.pgsc_run].filter(Boolean).join(", "))}</div>
     </div></details></section>`;
 }
 

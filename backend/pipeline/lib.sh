@@ -52,6 +52,75 @@ chr_prefix() {
 # early-closed pipe can end a script silently (Round 59).
 first_file() { local f; for f in "$@"; do [[ -e $f ]] && { echo "$f"; return 0; }; done; return 1; }
 
+# valid_name VALUE WHAT: CASE, LABEL, PRS_ID and RUN_TAG are folder names: letters,
+# digits, _ . - only (no "/", no "..", no quotes: they become paths, Round 71)
+valid_name() {
+  [[ $1 =~ ^[A-Za-z0-9_.-]+$ && $1 != . && $1 != .. ]] || die "$2 '$1': use letters, digits, _ . - only"
+}
+
+# json_get FILE KEY...: a value from a JSON file (nested keys; a list one per line;
+# null -> empty). Paths go in as arguments, never into the Python code (Round 71).
+json_get() {
+  python3 -c 'import json, sys
+v = json.load(open(sys.argv[1]))
+for k in sys.argv[2:]:
+    v = v.get(k) if isinstance(v, dict) else None
+print("\n".join(map(str, v)) if isinstance(v, list) else ("" if v is None else v))' "$@"
+}
+
+# ---- caches and locks (Round 71) ----
+# cache_key NAME=VALUE... -- FILE...: the JSON key of a cached step: the settings given,
+# and each file's path, size and modification time (a PLINK prefix: its .bed/.bim/.fam),
+# so a file replaced under the same name is never mistaken for the old one.
+cache_key() { python3 "$PIPELINE_DIR/prs_helpers.py" cache_key "$@"; }
+# key_hash KEY: 12 letters naming the folder that holds a step made with KEY; folders of
+# other keys are never touched, so runs with other files or settings can run at once.
+key_hash() { printf '%s' "$1" | md5sum | cut -c1-12; }
+
+# lock FILE WHAT / unlock FILE: an exclusive lock (flock) on FILE, waited for, so runs at
+# the same time never build the same folder twice or read one half made. Released by
+# unlock or when the script ends.
+declare -A _LOCK_FD=()
+lock() {
+  local f=$1 what=$2 fd
+  mkdir -p "$(dirname "$f")"
+  exec {fd}>>"$f"
+  if ! flock -n "$fd"; then
+    log "waiting: another run is using $what"
+    flock "$fd"
+    log "going on: $what is free"
+  fi
+  _LOCK_FD[$f]=$fd
+}
+unlock() {
+  local fd=${_LOCK_FD[$1]:-}
+  [[ -n $fd ]] || return 0
+  flock -u "$fd"; exec {fd}>&-
+  unset "_LOCK_FD[$1]"
+}
+
+# genotype_qc IN OUT: FILTER and genotype quality (Round 71): records whose FILTER is not
+# PASS or "." removed (VCF_REQUIRE_PASS=yes); genotypes with FORMAT/DP < MIN_DP or
+# FORMAT/GQ < MIN_GQ set to missing (only the fields the file has; a missing value passes).
+# Prints "removed_records missing_before missing_after".
+genotype_qc() {
+  local in=$1 out=$2 hdr expr="" fopt=() n_in n_kept m0 m1
+  hdr=$(bcftools view -h "$in")
+  [[ $VCF_REQUIRE_PASS == yes ]] && fopt=(-f 'PASS,.')
+  [[ $VCF_REQUIRE_PASS == yes || $VCF_REQUIRE_PASS == no ]] || die "VCF_REQUIRE_PASS must be yes or no"
+  grep -q '^##FORMAT=<ID=DP,' <<< "$hdr" && expr="FMT/DP<$MIN_DP"
+  grep -q '^##FORMAT=<ID=GQ,' <<< "$hdr" && expr="${expr:+$expr || }FMT/GQ<$MIN_GQ"
+  if [[ -n $expr ]]; then
+    bcftools view "${fopt[@]}" "$in" -Ou | bcftools filter -S . -e "$expr" -Ob -o "$out"
+  else
+    bcftools view "${fopt[@]}" "$in" -Ob -o "$out"
+  fi
+  n_in=$(bcftools view -H "$in" | wc -l); n_kept=$(bcftools view -H "$out" | wc -l)
+  m0=$(bcftools view -H "${fopt[@]}" -i 'GT="mis"' "$in" | wc -l)
+  m1=$(bcftools view -H -i 'GT="mis"' "$out" | wc -l)
+  echo "$((n_in - n_kept)) $m0 $m1"
+}
+
 # ---- gVCF (Round 66) ----
 # is_gvcf VCF: true when the file has 0/0 reference blocks (a record with INFO/END
 # and a 0/0 genotype), as gVCFs from bcftools, GATK or DRAGEN have. Stops at the
@@ -175,6 +244,7 @@ finish_cache() {
 pca_ref_cache() {
   local b=$1 c t
   c="$REF_DIR/pca/cache/${b}_$(pca_key "$b")"
+  lock "$c.lock" "the PCA reference part for $b"   # made by one run; the others wait for it
   if [[ ! -e "$c/done" ]]; then
     log "PCA reference part for $b: making it (once; kept in $c)"
     mkdir -p "$REF_DIR/pca/cache"; t=$(mktemp -d "$REF_DIR/pca/cache/tmp.XXXXXX")
@@ -183,5 +253,6 @@ pca_ref_cache() {
   else
     log "PCA reference part for $b: reused ($c)"
   fi
+  unlock "$c.lock"
   echo "$c"
 }

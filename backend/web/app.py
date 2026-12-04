@@ -130,13 +130,13 @@ def cases():
 @app.get("/api/case/{case}")
 def case_runs(case: str):
     """Every scored run of a case, for every PRS: ours (prs_result.json) and the PGS
-    Catalog method's summary, paired by run suffix, plus the input's info and coverage."""
+    Catalog method's summary, paired by run suffix, plus the input's info, coverage and sample QC (qc.json, Round 71)."""
     d = folder(case)
     out = []
     for prs in subdirs(d):
         for label in subdirs(d / prs):
             ld = d / prs / label
-            info = {k: read_json(ld / f"{k}.json") for k in ("input_info", "coverage_report")}
+            info = {k: read_json(ld / f"{k}.json") for k in ("input_info", "coverage_report", "qc")}
             runs = {}
             for run in subdirs(ld):
                 m = RUN.match(run)

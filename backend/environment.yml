@@ -15,8 +15,8 @@ dependencies:
   - pandas=3.1.2
   - numpy=2.4.6
   - scipy=1.17.1
-  - fastapi
-  - uvicorn
-  - python-multipart
-  - curl
+  - fastapi=0.165.0
+  - uvicorn=0.55.0
+  - python-multipart=0.0.34
+  - curl=8.23.0
   - matplotlib-base=3.11.2

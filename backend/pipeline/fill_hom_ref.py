@@ -78,18 +78,21 @@ def main(in_vcf, sites_tsv, out_vcf, counts_json, original_vcf=None, capture_bed
         fh.write(header)
         for c, p, ref, alt in fills:
             fh.write(f"{prefix}{c}\t{p}\t.\t{ref}\t{alt}\t.\t.\t.\tGT\t0/0\n")
-    subprocess.run(f"bcftools sort -Oz -o {tmp}.gz {tmp} && bcftools index -f -t {tmp}.gz", shell=True,
-                   check=True, capture_output=True)
+    def run(*cmd):
+        subprocess.run(list(cmd), check=True, capture_output=True)
+    run("bcftools", "sort", "-Oz", "-o", f"{tmp}.gz", tmp)
+    run("bcftools", "index", "-f", "-t", f"{tmp}.gz")
     n_filled, n_outside = len(fills), 0
     if capture_bed:   # keep only the fills inside the capture regions
-        subprocess.run(f"bcftools view -T {capture_bed} {tmp}.gz -Oz -o {tmp}.cap.gz && mv {tmp}.cap.gz {tmp}.gz "
-                       f"&& bcftools index -f -t {tmp}.gz", shell=True, check=True, capture_output=True)
+        run("bcftools", "view", "-T", capture_bed, f"{tmp}.gz", "-Oz", "-o", f"{tmp}.cap.gz")
+        os.replace(f"{tmp}.cap.gz", f"{tmp}.gz")
+        run("bcftools", "index", "-f", "-t", f"{tmp}.gz")
         kept = int(subprocess.run(["bcftools", "index", "-n", f"{tmp}.gz"], check=True,
                                   capture_output=True, text=True).stdout.strip() or 0)
         n_filled, n_outside = kept, len(fills) - kept
     # both inputs are sorted and indexed: concat -a writes them merged in position order
-    subprocess.run(f"bcftools concat -a {in_vcf} {tmp}.gz -Oz -o {out_vcf} "
-                   f"&& bcftools index -f -t {out_vcf}", shell=True, check=True, capture_output=True)
+    run("bcftools", "concat", "-a", in_vcf, f"{tmp}.gz", "-Oz", "-o", out_vcf)
+    run("bcftools", "index", "-f", "-t", out_vcf)
     for f in (tmp, tmp + ".gz", tmp + ".gz.tbi"):
         if os.path.exists(f):
             os.unlink(f)
