@@ -2,7 +2,7 @@
 
 Polygenic risk score pipeline. Takes raw genetic data from one person (GRCh37 or GRCh38), cleans it, scores it with a PGS Catalog score (currently the CAD score PGS003866 from the Arab cardiometabolic paper), places the person in a reference population and reports a risk band. Runs in Docker; a web page that reads the results comes later.
 
-Last updated: 2026-12-02 (Round 63). History of every decision: `LOG.md`. Rules for working on this project: `CLAUDE.md`. Script audit: `AUDIT_2026-11-27.md`.
+Last updated: 2026-12-04 (Round 69). History of every decision: `LOG.md`. Rules for working on this project: `CLAUDE.md`. Script audit: `AUDIT_2026-11-27.md`.
 
 ## Status
 
@@ -10,7 +10,7 @@ Last updated: 2026-12-02 (Round 63). History of every decision: `LOG.md`. Rules 
 |---|---|
 | Container (conda tools, PRSice-2, Beagle 5.5, bref3) | Built and checked by user |
 | Reference data (both builds) + high-LD region files | Complete (high-LD files: `reference/pca/`, from pgsc_calc commit 72ee54f) |
-| Genetic file handling (`run_pipeline.sh`) | Written, code-tested. Real test: case001 (.bed, WGS variants-only) ran. CRAM supported and code-tested (Round 53), not yet run on a real CRAM |
+| Genetic file handling (`run_pipeline.sh`) | Written, code-tested. Real test: case001 (.bed, .vcf, WGS variants-only) ran. CRAM supported and code-tested (Rounds 53, 64: index found under other names), real CRAM (case002) ran (Round 65 code). Round 66: BAM/CRAM/FASTQ → whole-genome gVCF once, reused by every PRS; gVCF accepted as input. Code-tested (107 pass); not yet run on real data |
 | PRS step (`12_score_prs.sh`): PRSice-2 + plink2, PC adjustment, percentiles, bands | Written, code-tested (Round 42). Real run on case001 pending the Round 42 files |
 | PRS coverage weight (z_adjusted = weight × z) | Decided (Round 52). In the simulation; not yet in the pipeline (needs the current pipeline scripts) |
 | A3: weight-file variants with no single other allele (2,351 of 10,440) | Rebuilt (Round 60): the variant is the reference panel's record with the effect allele; matched by pgscatalog-match; reference scored on the person's own variants. Code-tested (same score as the full toy file, with and without fill) |
@@ -54,6 +54,13 @@ docker run --rm -v $HOME/prs_estimate/data:/app/data prs_estimate python3 /app/p
 To redo from scratch: `bash run_case_v2.sh --fill --redo jobs.txt`.
 Never put environment.yml or the Dockerfile in a delivery.
 
+## Image (Round 67)
+
+- Base image pinned by digest: `condaforge/miniforge3@sha256:006e761a6dcdb6e19e885c54616cad054c960a1191ce92fdf6fbbb9b34e9a279`.
+- The `pgscatalog` and `fraposa` envs are made first, with the image's own conda (libmamba solver: about 1 minute), then `environment.yml` updates the base env. Editing `environment.yml` no longer rebuilds those two envs.
+- `environment.yml` pins the tools and python libraries the code tests passed with: python 3.13, bcftools/htslib/samtools 1.25, plink2 2.0.0b1.post4, plink 1.90, bwa 0.7.19, crossmap 0.7.4, pandas 3.1.2, numpy 2.4.6, scipy 1.17.1, matplotlib-base 3.11.2, openjdk 27.0.1.1 (fastapi, uvicorn, python-multipart, curl unpinned). Unpinned, the base env had gone to python 3.12 and conda 23.9.0, whose old solver took 58 minutes for the two envs.
+- Round 68: pgscatalog and fraposa in two separate RUN steps (changing one does not rebuild the other); conda's download folder (/opt/conda/pkgs) is a BuildKit cache mount, kept between builds and not in the image (replaces `conda clean -afy`).
+
 ## How to run (one person, step by step)
 
 ```
@@ -94,7 +101,7 @@ docker run -d --name prs_web -p 8000:8000 \
   -v $HOME/prs_estimate/data:/app/data -v $HOME/prs_estimate/backend/web:/app/web \
   prs_estimate uvicorn app:app --host 0.0.0.0 --port 8000 --app-dir /app/web
 ```
-Pick the case and the PRS; every scored input/run is a tile (show/hide each), with a side-by-side table, the reference distribution (plink2 or PRSice-2; ALL or MID), the person's position, the rank-percentile bands (shaded) and the z cutoffs (dashed). Stop it with `docker rm -f prs_web`.
+Pick the case and the **method** (buttons; only methods that were run are shown): ALL · all (default), PGS Catalog (empirical, closest population), MID · all, then ALL/MID · own and · none. Rows: one per scored input and run, with the variants used / usable and the 0/0 fill count for that method, z, percentile, band, plink2 = PRSice-2. Click a row for its tile: the method's reference distribution with the person's z (rank percentile on the "rank" button), every method's result for that input (click one to switch), and the variants table (ours and the PGS Catalog method side by side: used, A/T–C/G used, scored from frequency, not in the file, not in the reference panel, A/T–C/G left out, multiallelic/duplicate, filled 0/0). The page needs no image rebuild (backend/web is mounted). Stop it with `docker rm -f prs_web`.
 
 Terminal version:
 ```
@@ -116,7 +123,8 @@ data/results/CASE/PRS_ID/LABEL/          only what you read
     reference_scores_by_adjustment.tsv  every reference person's scores for each adjustment
     pca_plot.tsv / pca_plot.png         reference people (by population) and the person on PC1/PC2, PC3/PC4
 data/work/CASE/inputs/LABEL/             the input check and cleaning, kept for every PRS:
-  input_info.json, clean/ (clean_PRS_ID/ for BAM/FASTQ): input.vcf.gz (before cleaning),
+  input_info.json, clean/ (clean_PRS_ID/ for BAM/FASTQ/gVCF): input.vcf.gz (before cleaning),
+  gvcf/person.g.vcf.gz (BAM/CRAM/FASTQ: the whole-genome gVCF made once; gVCF input: the uploaded gVCF joined),
   genotypes.pre_imputation.vcf.gz (cleaned), qc.json, person_all.* (plink2), PCA caches
 data/work/CASE/PRS_ID/LABEL/             PRS-specific files (weights; prs*/ deleted by run_case_v2.sh)
 reference/pca/cache/                     PCA reference part for the 0/0 fill, once per build
@@ -152,8 +160,11 @@ Detected automatically. Score and PCA sites missing from the file are filled as 
 |---|---|
 | VCF (one or several files of one person) | 01 → 05 → 07 → 08 → 11 (09/10 if IMPUTE=yes) |
 | PLINK | 01 → 04 → 05 → 07 → 08 → 11 (09/10 if IMPUTE=yes) |
-| BAM/CRAM | 01 → 03 → 07 → 08 → 11 (03: calls at score + PCA sites; a CRAM made with another FASTA is read with its own reference fetched by checksum from EBI, cached in `reference/cram_ref_cache/`; sites where the two FASTAs differ are left out and listed) |
-| FASTQ | 01 → 02 → 03 → 07 → 08 → 11 |
+| BAM/CRAM | 01 → 03 → 07 → 08 → 11 (03, Round 66: a whole-genome gVCF, made once per input and reused by every PRS: chromosomes 1–22, `THREADS` at a time, `samtools view` → `bcftools mpileup --gvcf 0` → `bcftools call -m --gvcf 0`, one sample named "person"; then the score + PCA sites taken from it. A CRAM made with another FASTA is read with its own reference fetched by checksum from EBI, cached in `reference/cram_ref_cache/`; sites where the two FASTAs differ are left out and listed) |
+| FASTQ | 01 → 02 → 03 → 07 → 08 → 11 (a new alignment deletes the old gVCF) |
+| gVCF (bcftools, GATK, DRAGEN; one or several files) | 01 → 05 (once per input) → score + PCA sites from the gVCF → 07 → 08 → 11. Detected automatically (0/0 blocks with `END`); a gVCF and a plain VCF together → stop |
+
+**Sites from a gVCF** (`gvcf_at_sites`, lib.sh, Round 66): `bcftools merge --gvcf` of the gVCF with the sites written as a VCF. A site inside a 0/0 block → 0/0 with the site's REF and ALT; a site with a variant record → that record; a site with no record (no reads) → missing. Only the records overlapping the sites are read; chromosome names are matched to the FASTA (1 ↔ chr1); `<*>`, `<NON_REF>`, `*` are dropped after splitting. No 0/0 fill is needed (the file has real 0/0s). Since Round 66 the genotypes from reads are no longer called at the score's own alleles (`call -C alleles`): a site with only the reference base is 0/0, a variant is reported with the alleles seen in the reads.
 
 Cleaning (`07`) keeps chromosomes 1–22, splits multiallelic sites, fixes REF/ALT and strand of SNPs (array mode), keeps A/T and C/G SNPs on the strand they are written on, swapping REF/ALT and genotypes where the ALT is the genome base (`+fixref -m flip-all`, `DROP_AMBIGUOUS=no`, default since Round 57; `yes` removes them), keeps indels whose REF matches the genome (Round 42 fix: all indels were being removed), left-aligns indels, and writes `*.harmonize_counts.tsv` (variants removed at each step). The input must contain exactly one person (Round 42).
 
