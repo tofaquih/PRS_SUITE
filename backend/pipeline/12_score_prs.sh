@@ -322,6 +322,24 @@ for r in best.values():
 n_file = sum(1 for _ in open(f"{o}/score_file.tsv")) - 1
 if n_file != c["used"]:
     sys.exit(f"counts: {c['used']} matched rows but {n_file} variants in score_file.tsv")
+# coverage weight W (Round 73): the share of the score's weight that was measured,
+#   W = sum |weight| of rows scored with a called genotype / sum |weight| of every row
+# of the weight file. Missing: rows not in the person's file, not in the reference
+# panel, left out for any other reason, or scored from the allele frequency because the
+# genotype is missing (./.). Absolute values, so positive and negative weights do not
+# cancel and W is between 0 and 1.
+def wabs(x):
+    try:
+        return abs(float(x))
+    except ValueError:
+        return 0.0
+wt = {int(r["row"]) - 1: wabs(r["effect_weight"]) for r in csv.DictReader(open(sv), delimiter="\t")}
+w_total = sum(wt.values())
+w_used = sum(wt[k] for k, r in best.items()
+             if r["match_status"] == "matched" and r["ID"] in called)
+c["weight_abs_total"] = w_total
+c["weight_abs_measured"] = w_used
+c["coverage_weight_W"] = w_used / w_total if w_total > 0 else None
 c["pgscatalog_match_summary"] = list(csv.DictReader(open(f"{o}/match_summary.csv")))
 json.dump(c, open(f"{o}/score_used_counts.json", "w"), indent=2)
 print(f"score variants: used {c['used']} of {c['usable']} (pgscatalog-match)", file=sys.stderr)

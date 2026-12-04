@@ -1026,4 +1026,49 @@ else
 fi
 expect_stop qc_stop "sample QC flags (QC_ACTION=stop)" env QC_MAX_MISSING=0 QC_ACTION=stop bash $P/run_pipeline.sh qcflag input $D/qcflag.vcf
 
+# ---- Round 73: coverage weight W (share of the score's weight measured) ----
+# three people with the same genotypes: all of the array file, 90% of its records, and
+# chromosome 21 only. W must fall with the measured weight; weighted z = W x z; the
+# weighted rank percentile is the share of reference people whose z is below W x z.
+awk '/^#/ || (++n % 10)' $X/person_array_GRCh37.vcf > $D/w90.vcf
+awk '/^#/ || /^chr21\t/' $X/person_array_GRCh37.vcf > $D/w21.vcf
+run w90 -- $D/w90.vcf
+prs w90 METHOD=both PGSC_MIN_OVERLAP=0
+run w21 -- $D/w21.vcf
+prs w21
+python3 - "$R" "$W" <<'EOF' || fail=1
+import csv, json, sys
+R, W = sys.argv[1:]
+ok, ws = True, {}
+for job in ("vcf37", "w90", "w21"):
+    res = json.load(open(f"{R}/{job}/TOY000001/input/prs/prs_result.json"))
+    wd = f"{W}/{job}/TOY000001/input/prs"
+    # hand W: |BETA| of the score-file variants with a called genotype / |weight| of every weight-file row
+    called = {l.strip() for l in open(f"{wd}/person_called.snplist")}
+    meas = sum(abs(float(r["BETA"])) for r in csv.DictReader(open(f"{wd}/score_file.tsv"), delimiter="\t") if r["SNP"] in called)
+    tot = sum(abs(float(r["effect_weight"])) for r in csv.DictReader(open(f"{wd}/../score_variants.GRCh37.tsv"), delimiter="\t"))
+    w = res["coverage_weight"]["W"]; ws[job] = w
+    good = abs(w - meas / tot) < 1e-9
+    ref = {}
+    for r in csv.DictReader(open(f"{R}/{job}/TOY000001/input/prs/reference_scores_by_adjustment.tsv"), delimiter="\t"):
+        ref.setdefault((r["tool"], r["set"], r["adjustment"]), []).append(float(r["adjusted_score"]))
+    for tool, t in res["tools"].items():
+        for s, e in t["sets"].items():
+            for adj, a in e["adjustments"].items():
+                cw = a["coverage_weighted"]
+                zs = [(x - a["reference_adjusted_mean"]) / a["reference_adjusted_sd"] for x in ref[(tool, s, adj)]]
+                rank = 100 * sum(z < cw["z"] for z in zs) / len(zs)
+                good &= abs(cw["z"] - w * a["z"]) < 1e-12 and abs(cw["percentile_rank"] - rank) < 1e-9 and cw["W"] == w
+    ok &= good
+    print(f"{'PASS' if good else 'FAIL'} weight {job}: W {w:.4f} (hand {meas / tot:.4f}); weighted z = W x z and "
+          f"weighted percentile from the reference z-scores, every tool, set and adjustment")
+good = ws["vcf37"] > ws["w90"] > ws["w21"] > 0
+print(f"{'PASS' if good else 'FAIL'} weight W falls with the weight measured: all {ws['vcf37']:.3f} > 90% {ws['w90']:.3f} > chr21 only {ws['w21']:.3f}")
+ok &= good
+p = json.load(open(f"{R}/w90/TOY000001/input/pgsc/pgsc_result.json"))
+cw, z = p["person"][0]["coverage_weighted"], float(p["person"][0]["Z_MostSimilarPop"])
+good = 0 < cw["W"] < 1 and abs(cw["z"] - cw["W"] * z) < 1e-12 and p["coverage_weight"]["W"] == cw["W"]
+print(f"{'PASS' if good else 'FAIL'} weight PGS Catalog method w90: W {cw['W']:.4f}, weighted z = W x Z_MostSimilarPop")
+sys.exit(0 if ok and good else 1)
+EOF
 echo; [[ $fail == 0 ]] && echo "ALL CODE TESTS PASSED" || { echo "SOME CODE TESTS FAILED"; exit 1; }

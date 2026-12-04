@@ -110,6 +110,7 @@ def pgsc_summary(d):
             "low_confidence": str(sim.get("MostSimilarPop_LowConfidence")) == "True",
             "probabilities": {k[5:]: num(v) for k, v in sim.items() if k.startswith("RF_P_")},
             "plink2_equals_prsice2": p.get("plink2_equals_prsice2"),
+            "coverage_weighted": p.get("coverage_weighted"), "coverage_weight": res.get("coverage_weight"),
             "counts": counts, "fill": fill}
 
 

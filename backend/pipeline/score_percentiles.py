@@ -19,6 +19,14 @@ then, for each:
     very low  <= 10      low  > 10 to <= 20      normal  > 20 to < 80
     high      >= 80 to < 90                      very high  >= 90
   (a percentile exactly on a cutoff goes to the more extreme band)
+Coverage-weighted result (Round 73, user decision), for every set and adjustment:
+  W = sum |weight| of the variants scored with a called genotype / sum |weight| of
+      every row of the weight file (score_used_counts.json; 1 = every variant measured)
+  weighted z = W x z, so a person with part of the score measured is pulled toward
+      the middle in proportion to the weight that is missing
+  weighted percentile_z    = normal curve at the weighted z, x 100
+  weighted percentile_rank = % of the set's reference people whose z is lower than
+                             the weighted z; bands as above
 
 Writes, into --dir:
   prs_result.json      per tool and set: the main adjustment's values (as before Round 63,
@@ -71,7 +79,7 @@ def agree(a, b):
     return abs(a - b) <= AGREE_REL * max(abs(a), abs(b))
 
 
-def placement(p_adj, ref_adj):
+def placement(p_adj, ref_adj, w=None):
     """z, percentiles and bands of the person's adjusted score among the reference's."""
     if len(ref_adj) < 2:
         sys.exit(f"a reference set has {len(ref_adj)} people with scores: at least 2 are needed "
@@ -84,9 +92,17 @@ def placement(p_adj, ref_adj):
     pct_z = 100 * 0.5 * (1 + math.erf(z / math.sqrt(2)))
     pct_rank = 100 * float(np.sum(ref_adj < p_adj)) / len(ref_adj)
     b_z, b_rank = band(pct_z), band(pct_rank)
-    return {"person_adjusted_score": p_adj, "reference_adjusted_mean": mean, "reference_adjusted_sd": sd,
-            "z": z, "percentile_z": pct_z, "percentile_rank": pct_rank,
-            "band_z": b_z, "band_rank": b_rank, "bands_disagree": b_z != b_rank}
+    out = {"person_adjusted_score": p_adj, "reference_adjusted_mean": mean, "reference_adjusted_sd": sd,
+           "z": z, "percentile_z": pct_z, "percentile_rank": pct_rank,
+           "band_z": b_z, "band_rank": b_rank, "bands_disagree": b_z != b_rank}
+    if w is not None:
+        wz = w * z
+        ref_z = (ref_adj - mean) / sd
+        w_pz = 100 * 0.5 * (1 + math.erf(wz / math.sqrt(2)))
+        w_pr = 100 * float(np.sum(ref_z < wz)) / len(ref_z)
+        out["coverage_weighted"] = {"W": w, "z": wz, "percentile_z": w_pz, "percentile_rank": w_pr,
+                                    "band_z": band(w_pz), "band_rank": band(w_pr)}
+    return out
 
 
 def main():
@@ -148,6 +164,8 @@ def main():
     def predict(coef, k, pcs):
         return float(np.concatenate([[1.0], pcs[:k]]) @ coef)
 
+    counts = json.load(open(f"{d}/score_used_counts.json"))
+    W = counts.get("coverage_weight_W")
     result = {"tools": {}}
     by_adj = []   # (tool, set, adjustment, IID, raw, adjusted)
     for tool in raw:
@@ -180,7 +198,7 @@ def main():
                     p_adj = p_raw
                     reg = None
                 entry["adjustments"][adj] = {"person_raw_score": p_raw, "pc_regression": reg,
-                                             **placement(p_adj, ref_adj)}
+                                             **placement(p_adj, ref_adj, W)}
                 by_adj += [(tool, s, adj, i, r, x) for i, r, x in zip(iids, ref_raw, ref_adj)]
             main_adj = adjust[0]
             m = entry["adjustments"][main_adj]
@@ -239,7 +257,7 @@ def main():
         "input_fill": fill,
         "qc": qc,
         "variants": {"weight_file": n_weight, "usable": n_usable,
-                     "selection": json.load(open(f"{d}/score_used_counts.json")),
+                     "selection": counts,
                      "used": n_used},
         "pca": {"pcs": n_pcs, "pcs_used_per_set": k_pcs, "variants": prune_in, "reference_people_unrelated": pca_people,
                 "person_pcs": [float(x) for x in person_pcs], "person_position_per_set": pc_position},
@@ -247,6 +265,10 @@ def main():
         "band_rule": "very low <= 10; low > 10 to <= 20; normal > 20 to < 80; high >= 80 to < 90; "
                      "very high >= 90 (a percentile exactly on a cutoff goes to the more extreme band)",
         "tools_agree_on_person_raw_score": {s: agree(pl[s], pr[s]) for s in sets},
+        "coverage_weight": {"W": W, "weight_abs_measured": counts.get("weight_abs_measured"),
+                            "weight_abs_total": counts.get("weight_abs_total"),
+                            "rule": "W = sum |weight| of variants scored with a called genotype / sum |weight| "
+                                    "of every weight-file row; weighted z = W x z"},
         "notes": notes,
     }
     json.dump(result, open(f"{d}/prs_result.json", "w"), indent=2)
@@ -272,6 +294,10 @@ def main():
             r = result["tools"]["plink2"]["sets"][s]["adjustments"][adj]
             print(f"  {s:4} {adj:5} z {r['z']:+.2f}  percentile {r['percentile_rank']:5.1f} (rank) "
                   f"{r['percentile_z']:5.1f} (z)  band {r['band_rank']}", file=sys.stderr)
+            cw = r.get("coverage_weighted")
+            if cw:
+                print(f"  {s:4} {adj:5} weighted (W {cw['W']:.3f}): z {cw['z']:+.2f}  percentile "
+                      f"{cw['percentile_rank']:5.1f} (rank)  band {cw['band_rank']}", file=sys.stderr)
     ok = all(result["tools_agree_on_person_raw_score"].values())
     print(f"  PRSice-2 = plink2 on the raw score: {'yes' if ok else 'NO'}", file=sys.stderr)
     for n in notes:

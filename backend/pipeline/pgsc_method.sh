@@ -197,9 +197,27 @@ EOF
   --out prsice > prsice.stdout 2>&1 \
   || { tail -20 prsice.stdout >&2; die "PRSice-2 failed (check of the PGS Catalog method)"; }
 
-python3 - "$final" "$case_id" prsice.all_score check_called.sscore "$qc" <<'EOF'
-import csv, gzip, json, os, sys
-final, case, prsice, called, qcf = sys.argv[1:]
+# which matched variants have a called genotype (for the coverage weight W, Round 73)
+pl called_miss --bfile ${tid}_prsice --missing variant-only --out called_miss
+
+python3 - "$final" "$case_id" prsice.all_score check_called.sscore "$qc" "$target_sf" called_miss.vmiss "$scorefile" <<'EOF'
+import csv, gzip, json, math, os, sys
+final, case, prsice, called, qcf, target_sf, vmiss, wfile = sys.argv[1:]
+def wabs(x):
+    try:
+        return abs(float(x))
+    except (TypeError, ValueError):
+        return 0.0
+# coverage weight W (Round 73, as our method): sum |weight| of matched variants with a
+# called genotype / sum |weight| of every row of the (formatted) weight file
+vm = [l.split() for l in open(vmiss) if l.strip()]
+h = [x.lstrip("#") for x in vm[0]]
+called_ids = {dict(zip(h, r))["ID"] for r in vm[1:] if float(dict(zip(h, r))["F_MISS"]) == 0}
+opener = gzip.open if wfile.endswith(".gz") else open
+w_total = sum(wabs(r.get("effect_weight")) for r in csv.DictReader(opener(wfile, "rt"), delimiter="\t"))
+w_meas = sum(wabs(list(r.values())[2]) for r in csv.DictReader(gzip.open(target_sf, "rt"), delimiter="\t")
+             if list(r.values())[0] in called_ids)
+W = w_meas / w_total if w_total > 0 else None
 c = [l.split() for l in open(called) if l.strip()]
 called_sum = float(c[1][c[0].index([h for h in c[0] if h.endswith("_SUM") and "DOSAGE" not in h][0])])
 rows = list(csv.DictReader(gzip.open(f"{final}/pgsc_pgs.txt.gz", "rt"), delimiter="\t"))
@@ -208,12 +226,37 @@ sim = [r for r in csv.DictReader(gzip.open(f"{final}/pgsc_popsimilarity.txt.gz",
        if r.get("sampleset") != "reference"]
 p = [l.split() for l in open(prsice) if l.strip()]
 prsice_sum = float(p[1][2]) if len(p) > 1 else None
+def weighted_rank(wz, iid):
+    """% of the closest population's unrelated reference people whose z (their SUM with that
+    population's mean and SD, as Z_MostSimilarPop) is lower than wz; None if not available."""
+    m = next((x for x in sim if x.get("IID") == iid), sim[0] if sim else {})
+    pop = m.get("MostSimilarPop")
+    info = json.load(gzip.open(f"{final}/pgsc_info.json.gz", "rt"))
+    dist = next(iter((info.get("pgs") or {}).get("dist_empirical", {}).values()), {}).get(pop)
+    if not dist:
+        return None
+    keep = {x["IID"] for x in csv.DictReader(gzip.open(f"{final}/pgsc_popsimilarity.txt.gz", "rt"), delimiter="\t")
+            if x.get("sampleset") == "reference" and x.get("SuperPop") == pop and x.get("Unrelated") == "True"}
+    zs = [(float(x["SUM"]) - dist["mean"]) / dist["std"] for x in rows
+          if x.get("sampleset") == "reference" and x["IID"] in keep and x.get("SUM") not in (None, "")]
+    return 100 * sum(v < wz for v in zs) / len(zs) if zs else None
 for r in person:
     r["prsice2_SUM_called"] = prsice_sum
     r["plink2_SUM_called"] = called_sum
     # plink2 writes 6 significant digits: agree within that rounding (relative 1e-5, Round 63)
     r["plink2_equals_prsice2"] = prsice_sum is not None and abs(called_sum - prsice_sum) <= 1e-5 * max(abs(called_sum), abs(prsice_sum))
+    try:
+        z = float(r.get("Z_MostSimilarPop"))
+    except (TypeError, ValueError):
+        z = None
+    if W is not None and z is not None:
+        wz = W * z
+        r["coverage_weighted"] = {"W": W, "z": wz, "percentile_z": 100 * 0.5 * (1 + math.erf(wz / math.sqrt(2))),
+                                  "percentile_rank": weighted_rank(wz, r.get("IID"))}
 json.dump({"method": "PGS Catalog (pgsc_calc steps, no Nextflow)", "case": case, "person": person,
+           "coverage_weight": {"W": W, "weight_abs_measured": w_meas, "weight_abs_total": w_total,
+                               "rule": "W = sum |weight| of matched variants with a called genotype / sum |weight| "
+                                       "of every weight-file row; weighted z = W x Z_MostSimilarPop"},
            "most_similar_population": [{k: s.get(k) for k in s if k.startswith(("RF_P_", "MostSimilarPop"))} for s in sim],
            "qc": json.load(open(qcf)) if qcf and os.path.exists(qcf) else None},
           open(f"{final}/pgsc_result.json", "w"), indent=2)

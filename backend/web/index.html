@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PRS results</title>
+<title>Polygenic risk score results</title>
 <style>
   :root {
     --blue: #244392; --white: #FDFDFC; --indigo: #202249; --purple: #6A2A70; --powder: #ABC0D8;
@@ -76,18 +76,20 @@
 </head>
 <body>
 <header>
-  <h1>PRS results</h1>
+  <h1>Polygenic risk score results</h1>
   <label>Case <select id="case"></select></label>
-  <label>Tool <span class="seg" id="tool"><button data-v="plink2" class="on">plink2</button><button data-v="prsice2">PRSice-2</button></span></label>
+  <label>Scoring tool <span class="seg" id="tool"><button data-v="plink2" class="on">plink2</button><button data-v="prsice2">PRSice-2</button></span></label>
 </header>
 <main>
   <div class="card" style="overflow-x:auto">
     <div class="card-head"><h2>Scores</h2><div class="meta" id="mainname"></div></div>
     <table>
-      <thead><tr><th>PRS</th><th>Trait</th><th class="num">z</th><th class="num">Percentile</th><th>Band</th><th>Input · run</th>
-        <th title="plink2 and PRSice-2 give the same raw score">plink2 = PRSice-2</th></tr></thead>
+      <thead><tr><th>Score</th><th>Trait</th><th class="num">z-score</th><th class="num">Percentile</th><th>Risk group</th>
+        <th class="num" title="Share of the score's total weight that was measured in this individual (1 = every variant)">Weight measured (W)</th>
+        <th class="num" title="z-score multiplied by W">Weighted z-score</th><th class="num">Weighted percentile</th><th>Weighted risk group</th>
+        <th>Input</th><th title="plink2 and PRSice-2 calculate the same raw score">Tools agree</th></tr></thead>
       <tbody id="rows"></tbody></table></div>
-  <div class="card" id="analysis"><div class="empty">Click a PRS above to see its analysis.</div></div>
+  <div class="card" id="analysis"><div class="empty">Select a score above to see the full results.</div></div>
 </main>
 <script>
 // Palette (user): French Blue #244392, White #FDFDFC, Space Indigo #202249, Velvet Purple #6A2A70, Powder Blue #ABC0D8
@@ -95,19 +97,22 @@ const C = { blue: "#244392", white: "#FDFDFC", indigo: "#202249", purple: "#6A2A
 const SETCOL = { ALL: { color: C.blue, fill: C.powder }, MID: { color: C.purple, fill: C.purple }, PGSC: { color: C.indigo, fill: C.powder } };
 // Methods in this order (user, Round 69): ours ALL with the all-fit is the main one (the scores
 // table and the first tile); then the PGS Catalog method and ours MID with the all-fit; then the rest.
-const ADJ = { all: "PCs fitted on ALL", own: "PCs fitted on the set itself", none: "no PC adjustment", main: "main adjustment (older run)" };
+const ADJ = { all: "ancestry adjustment fitted on all reference people", own: "ancestry adjustment fitted on this group only",
+              none: "no ancestry adjustment", main: "main adjustment (older run)" };
+const SETNAME = { ALL: "all reference populations", MID: "the Middle East reference group (MID)" };
 const METHODS = [
-  { id: "ALL:all", src: "ours", set: "ALL", adj: "all", short: "ALL · all" },
-  { id: "pgsc", src: "pgsc", short: "PGS Catalog" },
-  { id: "MID:all", src: "ours", set: "MID", adj: "all", short: "MID · all" },
-  { id: "ALL:own", src: "ours", set: "ALL", adj: "own", short: "ALL · own" },
-  { id: "MID:own", src: "ours", set: "MID", adj: "own", short: "MID · own" },
-  { id: "ALL:none", src: "ours", set: "ALL", adj: "none", short: "ALL · none" },
-  { id: "MID:none", src: "ours", set: "MID", adj: "none", short: "MID · none" },
-  { id: "ALL:main", src: "ours", set: "ALL", adj: "main", short: "ALL (older run)" },
-  { id: "MID:main", src: "ours", set: "MID", adj: "main", short: "MID (older run)" },
+  { id: "ALL:all", src: "ours", set: "ALL", adj: "all", short: "All populations" },
+  { id: "pgsc", src: "pgsc", short: "PGS Catalog method" },
+  { id: "MID:all", src: "ours", set: "MID", adj: "all", short: "Middle East" },
+  { id: "ALL:own", src: "ours", set: "ALL", adj: "own", short: "All populations · own fit" },
+  { id: "MID:own", src: "ours", set: "MID", adj: "own", short: "Middle East · own fit" },
+  { id: "ALL:none", src: "ours", set: "ALL", adj: "none", short: "All populations · unadjusted" },
+  { id: "MID:none", src: "ours", set: "MID", adj: "none", short: "Middle East · unadjusted" },
+  { id: "ALL:main", src: "ours", set: "ALL", adj: "main", short: "All populations (older run)" },
+  { id: "MID:main", src: "ours", set: "MID", adj: "main", short: "Middle East (older run)" },
 ];
-const longName = (m) => m.src === "pgsc" ? "PGS Catalog method: empirical, in the closest population" : `Ours: ranked in ${m.set}, ${ADJ[m.adj]}`;
+const longName = (m) => m.src === "pgsc" ? "PGS Catalog method: compared with the most similar population"
+  : `Our method: compared with ${SETNAME[m.set] || m.set}, ${ADJ[m.adj]}`;
 const state = { tool: "plink2", rows: [], key: null, open: [], ref: {}, pref: {}, rank: {}, det: {} };   // det: Details open, per figure   // open: method ids shown as tiles
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -119,7 +124,7 @@ const toolName = (t) => t === "plink2" ? "plink2" : "PRSice-2";
 const trait = (r) => r.result?.prs?.trait_reported || r.result?.prs?.trait_mapped || "–";
 const bandOf = (p) => p === null || p === undefined ? null : p <= 10 ? "very low" : p <= 20 ? "low" : p < 80 ? "normal" : p < 90 ? "high" : "very high";
 const runName = (r) => {
-  const s = r.suffix || "", base = s.startsWith("_fill") ? "variants-only, 0/0 filled" : s.startsWith("_nofill") ? "variants-only, no fill" : "normal input";
+  const s = r.suffix || "", base = s.startsWith("_fill") ? "variants-only file, unlisted sites set to 0/0" : s.startsWith("_nofill") ? "variants-only file, no 0/0 filling" : "standard";
   const tag = s.replace(/^_(fill|nofill)/, "").replace(/^_/, "");
   return base + (tag ? ` · ${tag}` : "");
 };
@@ -130,13 +135,19 @@ const curRow = () => state.rows.find((r) => r.key === state.key);
 function view(row, m, tool = state.tool) {
   if (m.src === "pgsc") {
     const p = row.pgsc; if (!p) return null;
-    return { z: p.z, pct: p.percentile, band: bandOf(p.percentile), raw: p.raw_score, agree: p.plink2_equals_prsice2, p };
+    const cw = p.coverage_weighted;
+    // weighted percentile: rank among the closest population's reference z-scores (pgsc_result.json)
+    const wpct = !cw ? null : cw.percentile_rank ?? cw.percentile_z;
+    return { z: p.z, pct: p.percentile, band: bandOf(p.percentile), raw: p.raw_score, agree: p.plink2_equals_prsice2, p,
+             W: cw?.W, wz: cw?.z, wpct, wband: bandOf(wpct), cov: p.coverage_weight };
   }
   const res = row.result; if (!res) return null;
   const set = res.tools?.[tool]?.sets?.[m.set]; if (!set) return null;
   const a = set.adjustments ? set.adjustments[m.adj] : (m.adj === "main" ? set : null); if (!a) return null;
   const agree = Object.values(res.tools_agree_on_person_raw_score || {});
+  const cw = a.coverage_weighted;
   return { z: a.z, pct: a.percentile_rank, band: a.band_rank, pctZ: a.percentile_z, bandZ: a.band_z,
+           W: cw?.W, wz: cw?.z, wpct: cw?.percentile_rank, wband: cw?.band_rank, wpctZ: cw?.percentile_z, cov: res.coverage_weight,
            raw: a.person_raw_score ?? set.person_raw_score, adjusted: a.person_adjusted_score,
            mean: a.reference_adjusted_mean, sd: a.reference_adjusted_sd, people: set.reference_people,
            fit: a.pc_regression, agree: agree.length > 0 && agree.every(Boolean) };
@@ -153,7 +164,7 @@ $("tool").addEventListener("click", (e) => {
 async function loadCases() {
   const cases = await getJSON("/api/cases");
   $("case").innerHTML = cases.map((c) => `<option>${esc(c)}</option>`).join("");
-  if (!cases.length) { $("rows").innerHTML = `<tr><td colspan="7" class="empty">No results found.</td></tr>`; return; }
+  if (!cases.length) { $("rows").innerHTML = `<tr><td colspan="11" class="empty">No results found.</td></tr>`; return; }
   await loadCase();
 }
 async function loadCase() {
@@ -167,15 +178,17 @@ async function loadCase() {
 $("case").addEventListener("change", loadCase);
 
 function renderRows() {
-  $("mainname").textContent = `Main result: ${longName(METHODS[0])}${state.tool === "prsice2" ? " (PRSice-2)" : ""}. Click a PRS for every method, the figures and the details.`;
-  if (!state.rows.length) { $("rows").innerHTML = `<tr><td colspan="7" class="empty">No scored runs for this case.</td></tr>`; return; }
+  $("mainname").textContent = `Main result: ${longName(METHODS[0])}${state.tool === "prsice2" ? " (PRSice-2)" : ""}; where it was not run, the next method is shown and named. ` +
+    "The weighted columns multiply the z-score by W, the share of the score's weight measured in this individual. Select a row for every method, the figures and the details.";
+  if (!state.rows.length) { $("rows").innerHTML = `<tr><td colspan="11" class="empty">No scored results for this case.</td></tr>`; return; }
   $("rows").innerHTML = state.rows.map((r) => {
     const m = mainOf(r), v = m && view(r, m);
-    const res = v ? `<td class="num big">${f(v.z, 2)}</td><td class="num big">${f(v.pct)}</td><td>${badge(v.band)}${m.id !== "ALL:all" ? ` <span class="small">(${esc(m.short)})</span>` : ""}</td>`
-      : `<td colspan="3" class="small">no result</td>`;
-    const agree = v?.agree === undefined || v?.agree === null ? "–" : v.agree ? `<span class="ok">✓ same</span>` : `<span class="bad">✗ DIFFERENT</span>`;
+    const res = v ? `<td class="num big">${f(v.z, 2)}</td><td class="num big">${f(v.pct)}</td><td>${badge(v.band)}${m.id !== "ALL:all" ? ` <span class="small">(${esc(m.short)})</span>` : ""}</td>
+        <td class="num">${f(v.W, 3)}</td><td class="num big">${f(v.wz, 2)}</td><td class="num big">${f(v.wpct)}</td><td>${badge(v.wband)}</td>`
+      : `<td colspan="7" class="small">no result</td>`;
+    const agree = v?.agree === undefined || v?.agree === null ? "–" : v.agree ? `<span class="ok">✓ yes</span>` : `<span class="bad">✗ NO</span>`;
     return `<tr class="${r.key === state.key ? "shown" : ""}" data-key="${esc(r.key)}"><td><b>${esc(r.prs)}</b></td><td>${esc(trait(r))}</td>
-      ${res}<td>${esc(r.label)} · ${esc(runName(r))}</td><td>${agree}</td></tr>`;
+      ${res}<td>${esc(r.label)} (${esc(runName(r))})</td><td>${agree}</td></tr>`;
   }).join("");
   $("rows").querySelectorAll("tr[data-key]").forEach((tr) => tr.addEventListener("click", () => select(tr.dataset.key)));
 }
@@ -200,17 +213,17 @@ async function refFor(row) {
 // ---- 2. the analysis of one PRS and input: method buttons, a tile per chosen method ----
 function renderAnalysis() {
   const row = curRow();
-  if (!row) { $("analysis").innerHTML = `<div class="empty">Click a PRS above to see its analysis.</div>`; return; }
+  if (!row) { $("analysis").innerHTML = `<div class="empty">Select a score above to see the full results.</div>`; return; }
   const ii = row.input_info || {}, ms = methodsOf(row);
   // only methods this run has for the current tool (switching to PRSice-2 can drop some)
   state.open = state.open.filter((id) => ms.some((m) => m.id === id));
   if (!state.open.length && ms.length) state.open = [ms[0].id];
   const btns = ms.map((m, i) => { const v = view(row, m); return `<button class="mbtn ${state.open.includes(m.id) ? "on" : ""} ${i === 0 ? "main" : ""}" data-m="${m.id}" title="${esc(longName(m))}">
-      <div class="t">${esc(m.short)}</div><div class="r">z ${f(v.z, 2)} · ${f(v.pct)} · ${esc(v.band)}</div></button>`; }).join("");
+      <div class="t">${esc(m.short)}</div><div class="r">z ${f(v.z, 2)} · ${f(v.pct)}th percentile · ${esc(v.band)}</div></button>`; }).join("");
   const cols = Math.min(Math.max(state.open.length, 1), 2);
   $("analysis").innerHTML = `<div><h2 style="font-size:15px;margin:0">${esc(trait(row))} · ${esc(row.prs)}</h2>
-      <div class="meta">case <b>${esc(row.case)}</b> · ${esc(row.label)} · ${esc(runName(row))} · ${esc(ii.format || "?")} · ${esc(row.result?.run?.build || ii.build || "?")}</div></div>
-    <div class="small">Methods (click to show or hide a figure; several can be open):</div>
+      <div class="meta">Case <b>${esc(row.case)}</b> · Input: ${esc(row.label)} (${esc(ii.format || "?")}, ${esc(row.result?.run?.build || ii.build || "?")}) · ${esc(runName(row))}</div></div>
+    <div class="small">Comparison methods. Select one or more to show their figures:</div>
     <div class="methods">${btns || `<span class="small">no results</span>`}</div>
     <div class="tiles" id="tiles" style="grid-template-columns:repeat(${cols}, minmax(0,1fr))"></div>`;
   $("analysis").querySelectorAll("[data-m]").forEach((b) => b.addEventListener("click", () => {
@@ -223,8 +236,8 @@ function renderAnalysis() {
   const width = (tw - gap * (cols - 1)) / cols - pad;
   $("tiles").innerHTML = state.open.map((id) => {
     try { return tile(row, METHODS.find((m) => m.id === id), width); }
-    catch (e) { return `<section class="tile"><div class="warn">Could not draw ${esc(id)}: ${esc(e.message)}</div></section>`; }
-  }).join("") || `<div class="small">Pick a method above.</div>`;
+    catch (e) { return `<section class="tile"><div class="warn">This figure could not be drawn (${esc(id)}): ${esc(e.message)}</div></section>`; }
+  }).join("") || `<div class="small">Select a method above.</div>`;
   bindPlots();
   $("tiles").querySelectorAll("details[data-det]").forEach((d) => d.addEventListener("toggle", () => { state.det[d.dataset.det] = d.open; }));
   $("tiles").querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => {
@@ -281,7 +294,8 @@ function plot(row, m, width) {
   const showRank = Boolean(state.rank[id]);
   const W = Math.max(320, Math.round(width)), L = 16, R = 16, T = 30, ph = 220, pw = W - L - R;
   const BY = T + ph + 6, BH = 14, H = BY + BH + 40;
-  const zs = R0.zs, pz = v.z, rz = invNorm(v.pct / 100);
+  const zs = R0.zs, pz = v.z, rz = invNorm(v.pct / 100), wz = v.wz;
+  const hasW = wz !== undefined && wz !== null && Number.isFinite(wz);
   let lo = Math.min(-3.5, zs[0], pz), hi = Math.max(3.5, zs[zs.length - 1], pz);
   lo = Math.floor(lo * 2) / 2 - 0.25; hi = Math.ceil(hi * 2) / 2 + 0.25;
   const X = (x) => L + (Math.min(hi, Math.max(lo, x)) - lo) / (hi - lo) * pw;
@@ -298,7 +312,7 @@ function plot(row, m, width) {
   });
   for (let z = Math.ceil(lo); z <= Math.floor(hi); z++)
     g += `<text x="${X(z)}" y="${BY + BH + 25}" font-size="10" text-anchor="middle" fill="${C.indigo}" opacity=".6">${z}</text>`;
-  g += `<text x="${L + pw / 2}" y="${H - 2}" font-size="11" text-anchor="middle" fill="${C.indigo}" opacity=".7">z (SDs from the reference mean)</text>`;
+  g += `<text x="${L + pw / 2}" y="${H - 2}" font-size="11" text-anchor="middle" fill="${C.indigo}" opacity=".7">z-score (standard deviations from the reference group's mean)</text>`;
   const yt = T - 14, yb = BY + BH / 2, col = R0.col.color, xz = X(pz);
   g += `<line x1="${xz}" x2="${xz}" y1="${yt}" y2="${yb}" stroke="${col}" stroke-width="3"/>`;
   g += `<circle cx="${xz}" cy="${yt}" r="6" fill="${col}" stroke="${C.white}" stroke-width="1.5"/><circle cx="${xz}" cy="${yb}" r="6" fill="${col}" stroke="${C.white}" stroke-width="1.5"/>`;
@@ -307,15 +321,21 @@ function plot(row, m, width) {
     g += `<line x1="${xr}" x2="${xr}" y1="${yt}" y2="${yb}" stroke="${col}" stroke-width="2.5" stroke-dasharray="2 4" stroke-linecap="round"/>`;
     g += `<circle cx="${xr}" cy="${yt}" r="6" fill="${C.white}" stroke="${col}" stroke-width="2"/><circle cx="${xr}" cy="${yb}" r="6" fill="${C.white}" stroke="${col}" stroke-width="2"/>`;
   }
+  if (hasW) {   // coverage-weighted z-score: diamonds on a dashed line
+    const xw = X(wz), dm = (y) => `${xw},${y - 7} ${xw + 7},${y} ${xw},${y + 7} ${xw - 7},${y}`;
+    g += `<line x1="${xw}" x2="${xw}" y1="${yt}" y2="${yb}" stroke="${C.purple}" stroke-width="2.5" stroke-dasharray="7 4"/>`;
+    g += `<polygon points="${dm(yt)}" fill="${C.purple}" stroke="${C.white}" stroke-width="1.5"/><polygon points="${dm(yb)}" fill="${C.purple}" stroke="${C.white}" stroke-width="1.5"/>`;
+  }
   g += `<line class="hov" x1="0" x2="0" y1="${T}" y2="${BY + BH}" stroke="${C.indigo}" stroke-width="1" opacity="0"/>`;
   g += `<rect class="hit" x="${L}" y="${T}" width="${pw}" height="${BY + BH - T}" fill="transparent"/>`;
-  plots[id] = { zs, pz, rz, v, X, lo, hi, L, pw, W, showRank, col };
+  plots[id] = { zs, pz, rz, wz, hasW, v, X, lo, hi, L, pw, W, showRank, col, who: row.case };
   return `<div class="fig" data-fig="${esc(id)}">
-    <button class="rankbtn ${showRank ? "on" : ""}" data-rank="${esc(id)}" title="Show the rank percentile (dotted line)">rank</button>
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Reference distribution with the person's position">${g}</svg>
+    <button class="rankbtn ${showRank ? "on" : ""}" data-rank="${esc(id)}" title="Also mark the individual's position by rank among the reference people (dotted line)">show rank position</button>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Distribution of the reference group's scores, with the individual's score marked">${g}</svg>
     <div class="tip"></div></div>
-    <div class="legend"><span><span class="sw" style="background:${col}"></span>reference: ${esc(R0.name)}, ${n0(zs.length)} people</span>
-    <span>● the person's z${showRank ? " · ○ rank percentile" : ""}</span><span>bar: bands (10th / 20th / 80th / 90th percentile)</span></div>`;
+    <div class="legend"><span><span class="sw" style="background:${col}"></span>Reference group: ${esc(R0.name)} (${n0(zs.length)} people)</span>
+    <span>● Individual's z-score${hasW ? ` · <span style="color:${C.purple}">◆ weighted z-score (W ${f(v.W, 3)})</span>` : ""}${showRank ? " · ○ position by rank" : ""}</span>
+    <span>Coloured bar: risk groups, divided at the 10th, 20th, 80th and 90th percentiles</span></div>`;
 }
 function bindPlots() {
   document.querySelectorAll(".fig").forEach((fig) => {
@@ -326,19 +346,23 @@ function bindPlots() {
       const box = svg.getBoundingClientRect(), k = d.W / box.width, sx = (e.clientX - box.left) * k;
       const z = d.lo + (sx - d.L) / d.pw * (d.hi - d.lo);
       let best = null;
-      [["z", d.pz], ...(d.showRank ? [["rank", d.rz]] : [])].forEach(([kind, x]) => {
+      [["z", d.pz], ...(d.hasW ? [["weighted", d.wz]] : []), ...(d.showRank ? [["rank", d.rz]] : [])].forEach(([kind, x]) => {
         const dist = Math.abs(d.X(x) - sx) / k;
         if (dist < 8 && (!best || dist < best.dist)) best = { kind, dist };
       });
       let html;
       if (best) {
-        const v = d.v;
-        html = `<b style="color:${d.col}">the person (${best.kind})</b><div>z ${f(v.z, 2)} · percentile <b>${f(v.pct)}</b> (${esc(v.band)})</div>` +
-          (v.pctZ !== undefined ? `<div>percentile by z ${f(v.pctZ)} (${esc(v.bandZ)})</div>` : "") +
-          `<div>raw ${sci(v.raw)}${v.adjusted !== undefined ? " · PC-adjusted " + sci(v.adjusted) : ""}</div>`;
+        const v = d.v, title = { z: "z-score", weighted: "weighted z-score", rank: "position by rank" }[best.kind];
+        html = best.kind === "weighted"
+          ? `<b style="color:${C.purple}">Individual ${esc(d.who)}: ${title}</b><div>weighted z-score <b>${f(v.wz, 2)}</b> = ${f(v.z, 2)} × W ${f(v.W, 3)}</div>` +
+            `<div>weighted percentile <b>${f(v.wpct)}</b> (${esc(v.wband)})</div>` +
+            `<div>W: share of the score's weight measured in this individual</div>`
+          : `<b style="color:${d.col}">Individual ${esc(d.who)}: ${title}</b><div>z-score ${f(v.z, 2)} · percentile <b>${f(v.pct)}</b> (${esc(v.band)})</div>` +
+            (v.pctZ !== undefined ? `<div>percentile from the normal curve ${f(v.pctZ)} (${esc(v.bandZ)})</div>` : "") +
+            `<div>raw score ${sci(v.raw)}${v.adjusted !== undefined ? " · after ancestry adjustment " + sci(v.adjusted) : ""}</div>`;
         hov.setAttribute("opacity", 0);
       } else {
-        html = `<b>z ${f(z, 2)}</b> · normal-curve percentile ${f(normPct(z))} (${esc(bandOf(normPct(z)))})<div>${f(below(z))}% of the reference below</div>`;
+        html = `<b>z-score ${f(z, 2)}</b><div>${f(below(z))}% of the reference group score lower</div><div>normal-curve percentile ${f(normPct(z))} (${esc(bandOf(normPct(z)))})</div>`;
         hov.setAttribute("x1", sx); hov.setAttribute("x2", sx); hov.setAttribute("opacity", .5);
       }
       tip.innerHTML = html; tip.style.display = "block";
@@ -357,42 +381,57 @@ function how(row, m, v) {
   const res = row.result, pcs = res?.pca;
   if (m.src === "pgsc") {
     const p = v.p;
-    return `The PGS Catalog Calculator's steps (pgsc_calc, without Nextflow): the weights are matched to the person's variants
-      (pgscatalog-match); the person is projected onto the reference panel's PCA (fraposa); a random forest on 5 PCs gives the
-      closest population (here <b>${esc(p.closest_population)}</b>${p.low_confidence ? ", low confidence" : ""}); the raw score (plink2) is
-      ranked among that population's unrelated reference people (empirical percentile), and z is taken from their mean and SD.
-      No PC adjustment of the score.`;
+    return `This follows the PGS Catalog Calculator (pgsc_calc), run without Nextflow. The score's variants are matched to the
+      individual's variants (pgscatalog-match). The individual is placed on the reference panel's ancestry map (principal
+      components, fraposa), and a random forest on 5 components picks the most similar population: here
+      <b>${esc(p.closest_population)}</b>${p.low_confidence ? " (low confidence)" : ""}. The raw score (plink2) is then compared with
+      the unrelated reference people of that population: the percentile is the share of them with a lower score, and the
+      z-score uses their mean and standard deviation. The score is not adjusted for ancestry.`;
   }
   const fit = v.fit;
-  const adj = m.adj === "none" ? "No PC adjustment: the raw score itself"
-    : `The score is adjusted for ancestry: regressed on ${fit ? fit.pcs : "?"} reference PCs, fitted on ${esc(fit?.fitted_on || "?")} (${n0(fit?.n_people)} people${fit?.r2_score_on_pcs !== undefined ? `, R² ${f(fit.r2_score_on_pcs, 3)}` : ""}); the person's adjusted score`;
-  return `Our method: the weights are matched to the person's variants (pgscatalog-match); the person and the reference people are
-    scored on the same variants (plink2, with PRSice-2 as a check). The person is projected onto the reference PCA
-    (${pcs ? `${pcs.pcs} PCs, ${n0(pcs.variants)} variants, ${n0(pcs.reference_people_unrelated)} unrelated reference people` : "–"}).
-    ${adj} is ranked among the <b>${esc(m.set)}</b> reference people (${n0(v.people)} people; rank percentile), and z is taken from their mean and SD.`;
+  const adj = m.adj === "none" ? "The score is not adjusted for ancestry."
+    : `The score is adjusted for ancestry: the part explained by the first ${fit ? fit.pcs : "?"} principal components is removed, using a fit on
+      ${esc(SETNAME[fit?.fitted_on] || fit?.fitted_on || "?")} (${n0(fit?.n_people)} people${fit?.r2_score_on_pcs !== undefined ? `; the components explain ${f(fit.r2_score_on_pcs * 100)}% of the score's variation` : ""}).`;
+  return `Our method: the score's variants are matched to the individual's variants (pgscatalog-match), and the individual and the
+    reference people are scored on exactly the same variants (plink2, checked with PRSice-2). The individual is placed on the
+    reference panel's ancestry map (${pcs ? `${pcs.pcs} principal components from ${n0(pcs.variants)} variants and ${n0(pcs.reference_people_unrelated)} unrelated reference people` : "–"}).
+    ${adj} The result is compared with ${esc(SETNAME[m.set] || m.set)} (${n0(v.people)} people): the percentile is the share of them
+    with a lower score, and the z-score uses their mean and standard deviation.`;
 }
 function variantsRows(row, m) {
   const line = (name, x, tip = "") => `<tr><td${tip ? ` title="${esc(tip)}"` : ""}>${name}</td><td class="num">${x}</td></tr>`;
   const grp = (name) => `<tr><td class="grp" colspan="2">${name}</td></tr>`;
   if (m.src === "pgsc") {
     const p = row.pgsc, c = p.counts, pf = p.fill;
-    return line("weight-file rows looked at", n0(c.usable)) + line("<b>used in the score</b>", `<b>${n0(c.used)}</b>`) +
-      line("&nbsp;&nbsp;of which A/T or C/G", n0(c.ambiguous_AT_CG_used)) +
-      grp("not used, and why") + line("not in the person's file", n0(c.not_in_person)) + line("not in the reference panel", n0(c.not_in_reference)) +
-      line("A/T or C/G left out", n0(c.ambiguous_AT_CG)) + line("multiallelic", n0(c.multiallelic)) + line("duplicate", n0(c.duplicate)) + line("other", n0(c.excluded_other)) +
-      grp("filled") + line("filled as 0/0 (score and PCA sites together; variants-only input)", n0(pf?.["filled_0/0"] ?? 0)) +
-      (pf ? line("&nbsp;&nbsp;already in the file / removed by cleaning (not filled)", `${n0(pf.in_cleaned_vcf)} / ${n0(pf.in_original_but_removed_by_cleaning_not_filled)}`) : "");
+    return line("variants in the weight file that could be matched", n0(c.usable)) + line("<b>used in the score</b>", `<b>${n0(c.used)}</b>`) +
+      line("&nbsp;&nbsp;of which A/T or C/G (strand cannot be checked)", n0(c.ambiguous_AT_CG_used)) +
+      grp("not used, and why") + line("not in the individual's file", n0(c.not_in_person)) + line("not in the reference panel", n0(c.not_in_reference)) +
+      line("A/T or C/G, left out", n0(c.ambiguous_AT_CG)) + line("more than one alternative allele", n0(c.multiallelic)) + line("duplicate", n0(c.duplicate)) + line("other reasons", n0(c.excluded_other)) +
+      grp("set to 0/0") + line("missing sites set to 0/0 (score and ancestry sites together; variants-only file)", n0(pf?.["filled_0/0"] ?? 0)) +
+      (pf ? line("&nbsp;&nbsp;already in the file / removed by cleaning (left out)", `${n0(pf.in_cleaned_vcf)} / ${n0(pf.in_original_but_removed_by_cleaning_not_filled)}`) : "") +
+      weightRows(row, m);
   }
   const res = row.result, va = res.variants || {}, sel = va.selection || {}, fs = res.input_fill?.score_sites, fp = res.input_fill?.pca_sites;
-  return line("in the weight file", n0(va.weight_file)) + line("usable on this build", n0(va.usable)) + line("<b>used in the score</b>", `<b>${n0(va.used)}</b>`) +
-    line("&nbsp;&nbsp;of which A/T or C/G", n0(sel.ambiguous_AT_CG_used)) +
-    line("&nbsp;&nbsp;of which genotype missing, scored from the reference frequency", n0(sel.used_missing_genotype_scored_from_frequency)) +
+  return line("in the weight file", n0(va.weight_file)) + line("usable on this genome build", n0(va.usable)) + line("<b>used in the score</b>", `<b>${n0(va.used)}</b>`) +
+    line("&nbsp;&nbsp;of which A/T or C/G (strand cannot be checked)", n0(sel.ambiguous_AT_CG_used)) +
+    line("&nbsp;&nbsp;of which the genotype was missing (scored with the reference allele frequency)", n0(sel.used_missing_genotype_scored_from_frequency)) +
     grp("not used, and why") + line("not usable on this build (no position, or alleles do not match the genome)", n0((va.weight_file ?? 0) - (va.usable ?? 0))) +
-    line("not in the person's file", n0(sel.not_in_person)) + line("not in the reference panel", n0(sel.not_in_reference)) +
-    line("A/T or C/G left out", n0(sel.ambiguous_AT_CG)) + line("multiallelic, duplicate or other", n0(sel.excluded_other)) +
-    grp("filled") + line("filled as 0/0 at score sites (variants-only input)", n0(fs?.["filled_0/0"] ?? 0)) +
-    (fp ? line("filled as 0/0 at PCA sites", n0(fp["filled_0/0"])) : "") +
-    (fs ? line("&nbsp;&nbsp;already in the file / removed by cleaning (not filled)", `${n0(fs.in_cleaned_vcf)} / ${n0(fs.in_original_but_removed_by_cleaning_not_filled)}`) : "");
+    line("not in the individual's file", n0(sel.not_in_person)) + line("not in the reference panel", n0(sel.not_in_reference)) +
+    line("A/T or C/G, left out", n0(sel.ambiguous_AT_CG)) + line("more than one alternative allele, duplicate, or other reasons", n0(sel.excluded_other)) +
+    grp("set to 0/0") + line("missing score sites set to 0/0 (variants-only file)", n0(fs?.["filled_0/0"] ?? 0)) +
+    (fp ? line("missing ancestry sites set to 0/0", n0(fp["filled_0/0"])) : "") +
+    (fs ? line("&nbsp;&nbsp;already in the file / removed by cleaning (left out)", `${n0(fs.in_cleaned_vcf)} / ${n0(fs.in_original_but_removed_by_cleaning_not_filled)}`) : "") +
+    weightRows(row, m);
+}
+// the coverage weight W (Round 73): share of the score's weight measured in this individual
+function weightRows(row, m) {
+  const v = view(row, m), c = v?.cov;
+  if (!c || c.W === null || c.W === undefined) return "";
+  const line = (name, x) => `<tr><td>${name}</td><td class="num">${x}</td></tr>`;
+  return `<tr><td class="grp" colspan="2">score weight measured</td></tr>` +
+    line("total weight of the score (sum of absolute weights)", sci(c.weight_abs_total)) +
+    line("weight of the variants measured in this individual", sci(c.weight_abs_measured)) +
+    line("<b>W</b> (measured / total)", `<b>${f(c.W, 3)}</b>`);
 }
 // sample QC of the input (qc.json, Round 71): flags as warnings, the main numbers as one line
 function qcBlock(row, res) {
@@ -405,12 +444,12 @@ function qcBlock(row, res) {
     r.mapped_fraction != null ? `mapped ${f(r.mapped_fraction * 100)}%` : "",
     r.duplicate_fraction != null ? `duplicates ${f(r.duplicate_fraction * 100)}%` : "",
     q.sex?.inferred ? `inferred sex ${esc(q.sex.inferred)}` : ""].filter(Boolean);
-  return `<div class="small">Sample QC ${q.passed ? `<span class="ok">no flags</span>` : `<span class="bad">${q.flags.length} flag(s)</span>`}: ${parts.join(" · ")}</div>` +
+  return `<div class="small">Sample quality checks: ${q.passed ? `<span class="ok">no problems found</span>` : `<span class="bad">${q.flags.length} problem(s) found</span>`}. ${parts.join(" · ")}</div>` +
     (q.notes || []).map((x) => `<div class="small">${esc(x)}</div>`).join("");
 }
 function qcFlags(row) {
   const q = row.qc || row.result?.qc;
-  return (q?.flags || []).map((x) => `<div class="warn">Sample QC flag: ${esc(x)}</div>`).join("");
+  return (q?.flags || []).map((x) => `<div class="warn">Sample quality check: ${esc(x)}</div>`).join("");
 }
 function tile(row, m, width) {
   const v = view(row, m);
@@ -418,31 +457,36 @@ function tile(row, m, width) {
   const res = row.result, cov = row.coverage_report?.stages?.pre_imputation;
   const out = m.src === "ours" && m.adj === "own" ? res?.pca?.person_position_per_set?.[m.set]?.outside_the_sets_range_on : null;
   const agree = v.agree === undefined || v.agree === null ? "–" : v.agree ? `<span class="ok">yes</span>` : `<span class="bad">NO</span>`;
+  const tr = (a, b) => `<tr><td>${a}</td><td class="num">${b}</td></tr>`;
+  const weighted = v.wz !== undefined && v.wz !== null
+    ? tr("weighted z-score (z-score × W)", `${f(v.wz, 2)} = ${f(v.z, 2)} × ${f(v.W, 3)}`) + tr("weighted percentile (risk group)", `${f(v.wpct)} (${esc(v.wband)})`) : "";
   const numbers = m.src === "pgsc"
-    ? `<tr><td>raw score</td><td class="num">${sci(v.raw)}</td></tr><tr><td>z (closest population's mean and SD)</td><td class="num">${f(v.z, 2)}</td></tr>
-       <tr><td>percentile (empirical, rank)</td><td class="num">${f(v.pct)}</td></tr><tr><td>reference people (${esc(v.p.closest_population)}, unrelated)</td><td class="num">${n0(state.pref[row.key]?.z?.length)}</td></tr>
-     <tr><td>population probabilities</td><td class="num">${Object.entries(v.p.probabilities || {}).map(([k, x]) => `${esc(k)} ${f(x, 2)}`).join(" · ")}</td></tr>`
-    : `<tr><td>raw score</td><td class="num">${sci(v.raw)}</td></tr><tr><td>PC-adjusted score</td><td class="num">${sci(v.adjusted)}</td></tr>
-       <tr><td>z</td><td class="num">${f(v.z, 2)}</td></tr><tr><td>percentile by rank (band)</td><td class="num">${f(v.pct)} (${esc(v.band)})</td></tr>
-       <tr><td>percentile by z (band)</td><td class="nm">${f(v.pctZ)} (${esc(v.bandZ)})</td></tr>
-       <tr><td>reference people (${esc(m.set)})</td><td class="num">${n0(v.people)}</td></tr><tr><td>tool</td><td class="num">${toolName(state.tool)}</td></tr>`;
+    ? tr("raw score", sci(v.raw)) + tr("z-score (mean and standard deviation of the most similar population)", f(v.z, 2)) +
+      tr("percentile (share of that population with a lower score)", f(v.pct)) + weighted +
+      tr(`reference people (${esc(v.p.closest_population)}, unrelated)`, n0(state.pref[row.key]?.z?.length)) +
+      tr("probability of each population", Object.entries(v.p.probabilities || {}).map(([k, x]) => `${esc(k)} ${f(x, 2)}`).join(" · "))
+    : tr("raw score", sci(v.raw)) + tr("score after ancestry adjustment", sci(v.adjusted)) + tr("z-score", f(v.z, 2)) +
+      tr("percentile by rank (risk group)", `${f(v.pct)} (${esc(v.band)})`) + tr("percentile from the normal curve (risk group)", `${f(v.pctZ)} (${esc(v.bandZ)})`) +
+      weighted + tr(`reference people (${esc(SETNAME[m.set] || m.set)})`, n0(v.people)) + tr("scoring tool", toolName(state.tool));
   return `<section class="tile">
     <div class="tile-head"><div><h3>${esc(longName(m))}</h3></div><button class="icon" data-close="${m.id}" title="Hide">✕</button></div>
-    <div class="result"><span>z <b>${f(v.z, 2)}</b></span><span>percentile <b>${f(v.pct)}</b></span><span>${badge(v.band)}</span>
-    ${m.src === "pgsc" ? `<span class="small">closest population ${esc(v.p.closest_population)}${v.p.low_confidence ? " (low confidence)" : ""}</span>` : ""}</div>
-    ${out?.length ? `<div class="warn">The person is outside the ${esc(m.set)} reference people's range on ${out.map(esc).join(", ")}: this fit extrapolates there.</div>` : ""}
+    <div class="result"><span>z-score <b>${f(v.z, 2)}</b></span><span>percentile <b>${f(v.pct)}</b></span><span>${badge(v.band)}</span>
+    ${m.src === "pgsc" ? `<span class="small">most similar population: ${esc(v.p.closest_population)}${v.p.low_confidence ? " (low confidence)" : ""}</span>` : ""}</div>
+    ${v.wz !== undefined && v.wz !== null ? `<div class="result"><span>weighted z-score <b>${f(v.wz, 2)}</b></span><span>weighted percentile <b>${f(v.wpct)}</b></span><span>${badge(v.wband)}</span>
+      <span class="small">W ${f(v.W, 3)}: ${f(v.W * 100)}% of the score's weight measured</span></div>` : ""}
+    ${out?.length ? `<div class="warn">This individual lies outside the range of ${esc(SETNAME[m.set] || m.set)} on ${out.map(esc).join(", ")}, so the ancestry adjustment fitted on that group is extrapolated there.</div>` : ""}
     ${qcFlags(row)}
     ${plot(row, m, width)}
     <details class="more" data-det="${esc(`${row.key}|${m.id}`)}" ${state.det[`${row.key}|${m.id}`] ? "open" : ""}><summary>Details</summary><div class="body">
       <div class="how">${how(row, m, v)}</div>
       <table class="tt"><thead><tr><th>Result</th><th></th></tr></thead><tbody>${numbers}
-        <tr><td>plink2 and PRSice-2 give the same raw score</td><td class="num">${agree}</td></tr></tbody></table>
+        <tr><td>plink2 and PRSice-2 calculate the same raw score</td><td class="num">${agree}</td></tr></tbody></table>
       <table class="tt"><thead><tr><th>Score variants (${m.src === "pgsc" ? "PGS Catalog method" : "our method"})</th><th></th></tr></thead><tbody>${variantsRows(row, m)}</tbody></table>
-      ${cov ? `<div class="small">Cleaned file: ${n0(cov.called)} of ${n0(row.coverage_report.score_variants_in_weight_file)} weight-file variants called (${f(cov.called_pct_of_weight_file)}%).</div>` : ""}
+      ${cov ? `<div class="small">After cleaning, the individual's file has a genotype for ${n0(cov.called)} of the ${n0(row.coverage_report.score_variants_in_weight_file)} variants in the weight file (${f(cov.called_pct_of_weight_file)}%).</div>` : ""}
       ${qcBlock(row, res)}
       ${(res?.notes || []).filter((n) => !n.startsWith("Sample QC flag:")).map((n) => `<div class="warn">${esc(n)}</div>`).join("")}
       ${res ? `<div class="small">Weight file: ${esc(res.prs?.weight_file)}${res.prs?.citation ? " · " + esc(res.prs.citation) : ""}</div>
-      <div class="small">Bands: ${esc(res.band_rule)}</div>` : ""}
+      <div class="small">Risk groups: ${esc(res.band_rule)}</div>` : ""}
       <div class="small">Result folders: ${esc([row.ours_run, row.pgsc_run].filter(Boolean).join(", "))}</div>
     </div></details></section>`;
 }

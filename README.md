@@ -134,6 +134,8 @@ reference/pca/cache/                     PCA reference part for the 0/0 fill, on
 logs/CASE.PRS_ID.LABEL.log
 ```
 
+**Coverage-weighted result** (Round 73): W = Σ|weight| of the score variants measured in the individual (matched, in the reference panel, genotype called) ÷ Σ|weight| of every row of the weight file; 1 = every variant measured. A variant not in the file, not in the reference panel, or with a missing genotype (`./.`) counts as not measured. Weighted z-score = W × z-score; the weighted percentile is the share of the reference people whose z-score is lower than it (and from the normal curve), with its risk group. Reported for every set and adjustment (`coverage_weighted` in `prs_result.json`, `coverage_weight` for W and its sums) and for the PGS Catalog method (W × Z_MostSimilarPop, `pgsc_result.json`), and on the web page next to the unweighted result.
+
 `prs_result.json` holds: the run (case, PGS ID, label, build, fill), the PGS header, per tool (plink2, PRSice-2) and per reference set (ALL, MID): raw score, PC-adjusted score, z, percentile by z (normal curve), percentile by rank, the band for each, a flag when the two bands disagree; the PC regression; variant counts at each selection step; 0/0 fill counts; the band definitions; notes.
 
 ## What the PRS step does (decisions in LOG Rounds 40–42)
