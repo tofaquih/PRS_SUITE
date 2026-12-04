@@ -2,18 +2,23 @@
 # BAM/CRAM -> genotypes at the given sites (score sites + PCA sites), through a
 # whole-genome gVCF made once per input (Round 66, user decision):
 #   1. whole-genome gVCF (GVCF_DIR/person.g.vcf.gz), made once and reused by every PRS:
-#      chromosomes 1-22 (CHROMS), THREADS chromosomes at a time, each:
-#        samtools view -u FILE CHROM     the reads of that chromosome (also counted by
-#                                        samtools stats for the read QC, Round 71)
-#        bcftools mpileup -q CALL_MIN_MAPQ -Q CALL_MIN_BASEQ --gvcf 0,MIN_DP
-#                                        pileup at every position with reads; reads with a
+#      chromosomes 1-22 (CHROMS) cut into equal pieces of GVCF_PIECE_MB (Round 75: whole
+#      chromosomes left cores idle while chr1 finished), THREADS pieces at a time, each:
+#        samtools view -u FILE PIECE     the reads of that piece (also counted by
+#                                        samtools stats for the read QC, Round 71; a read
+#                                        crossing a piece border is counted twice: a few
+#                                        hundred reads in a genome, negligible)
+#        bcftools mpileup -q CALL_MIN_MAPQ -Q CALL_MIN_BASEQ --gvcf 0,MIN_DP -t PIECE
+#                                        pileup at every position of the piece (-t: only
+#                                        its own positions, so pieces never overlap) with reads; reads with a
 #                                        low mapping quality and bases with a low quality
 #                                        are not counted (Round 71)
 #        bcftools call -m -a FORMAT/GQ --gvcf 0,MIN_DP
 #                                        variants (with GQ), and 0/0 stretches as reference
 #                                        blocks, split where the depth crosses MIN_DP so a
 #                                        block's DP (its lowest) holds for every site in it
-#      the chromosomes joined with bcftools concat; one sample -> named "person"
+#      the pieces joined in genome order with bcftools concat (a 0/0 block crossing a
+#      border is two blocks: same genotypes); one sample -> named "person"
 #      (not the read group's name, Round 63)
 #      and read_qc.json (prs_helpers.py read_qc: samtools stats + idxstats)
 #   2. the genotypes at the sites from the gVCF (gvcf_at_sites, lib.sh): a site in a
@@ -136,21 +141,31 @@ else
   rm -rf "$gdir"; mkdir -p "$gdir/chr"
   p=$(chr_prefix "$fasta"); chroms=()
   for c in $CHROMS; do chroms+=("$p$c"); done
-  log "whole-genome gVCF: calling ${#chroms[@]} chromosomes, $THREADS at a time (samtools view | bcftools mpileup + call; once per input file)"
-  # call_chrom CHROM: one chromosome's gVCF; CHROM.ok marks it done. Each input file's
+  [[ $GVCF_PIECE_MB =~ ^[0-9]*\.?[0-9]+$ ]] && awk -v m="$GVCF_PIECE_MB" 'BEGIN {exit !(int(m * 1000000) >= 1)}' \
+    || die "GVCF_PIECE_MB='$GVCF_PIECE_MB': give the piece size in Mb (e.g. 10)"
+  # pieces: CHROM START END (1-based, inclusive), GVCF_PIECE_MB each, in genome order
+  mapfile -t pieces < <(awk -v want="${chroms[*]}" -v mb="$GVCF_PIECE_MB" '
+    BEGIN {n = split(want, w, " "); for (i = 1; i <= n; i++) ord[w[i]] = i
+           size = int(mb * 1000000)}
+    $1 in ord {len[ord[$1]] = $2}
+    END {for (i = 1; i <= n; i++) if (i in len) for (s = 1; s <= len[i]; s += size)
+           print w[i] "\t" s "\t" (s + size - 1 < len[i] ? s + size - 1 : len[i])}' "$fasta.fai")
+  (( ${#pieces[@]} )) || die "none of the chromosomes ($CHROMS) is in $fasta.fai"
+  log "whole-genome gVCF: calling ${#chroms[@]} chromosomes in ${#pieces[@]} pieces of $GVCF_PIECE_MB Mb, $THREADS at a time (samtools view | bcftools mpileup + call; once per input file)"
+  # call_piece N CHROM START END: one piece's gVCF; N.ok marks it done. Each input file's
   # reads come through samtools view into a named pipe (mkfifo) that bcftools mpileup
   # reads; every samtools is waited for, so a failed read is not taken for a
-  # chromosome with no reads (if mpileup fails, the samtools still running are stopped).
-  call_chrom() {
-    local c=$1 o="$gdir/chr/$1" i src=() pids=() opt ok=yes p
+  # piece with no reads (if mpileup fails, the samtools still running are stopped).
+  call_piece() {
+    local r="$2:$3-$4" o="$gdir/chr/$1" i src=() pids=() opt ok=yes p
     for i in "${!rd_f[@]}"; do
       opt=(); [[ ${rd_ref[i]} == fasta ]] && opt=(-T "$fasta")
       mkfifo "$o.reads$i"; src+=("$o.reads$i")
       # the reads go to mpileup through the pipe and, on the way, to samtools stats
-      { samtools view -u "${opt[@]}" "${rd_f[i]}" "$c" 2>> "$o.view.log" | tee "$o.reads$i" \
+      { samtools view -u "${opt[@]}" "${rd_f[i]}" "$r" 2>> "$o.view.log" | tee "$o.reads$i" \
           | samtools stats - > "$o.stats$i" 2>> "$o.view.log"; } & pids+=($!)
     done
-    bcftools mpileup -f "$fasta" -a AD,DP -q "$CALL_MIN_MAPQ" -Q "$CALL_MIN_BASEQ" --gvcf "0,$MIN_DP" "${src[@]}" -Ou 2> "$o.mpileup.log" \
+    bcftools mpileup -f "$fasta" -a AD,DP -q "$CALL_MIN_MAPQ" -Q "$CALL_MIN_BASEQ" --gvcf "0,$MIN_DP" -t "$r" "${src[@]}" -Ou 2> "$o.mpileup.log" \
       | bcftools call -m -a FORMAT/GQ --gvcf "0,$MIN_DP" -Oz -o "$o.raw.g.vcf.gz" 2> "$o.call.log" || ok=no
     if [[ $ok == no ]]; then for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; fi
     for p in "${pids[@]}"; do wait "$p" || ok=no; done
@@ -164,23 +179,40 @@ else
       mv "$o.raw.g.vcf.gz" "$o.g.vcf.gz"
     fi
     touch "$o.ok"
-    log "whole-genome gVCF: $c done"
   }
-  for c in "${chroms[@]}"; do
-    while (( $(jobs -rp | wc -l) >= THREADS )); do wait -n || true; done
-    call_chrom "$c" &
+  # progress: a chromosome is logged once all its pieces are done
+  report_done() {
+    local c k all
+    for c in "${chroms[@]}"; do
+      if [[ -n ${reported[$c]:-} ]]; then continue; fi
+      all=yes
+      for k in "${!pieces[@]}"; do
+        if [[ ${pieces[k]%%$'\t'*} == "$c" && ! -e "$gdir/chr/$k.ok" ]]; then all=no; break; fi
+      done
+      if [[ $all == yes ]]; then
+        reported[$c]=1; log "whole-genome gVCF: $c done ($(ls "$gdir"/chr/*.ok | wc -l)/${#pieces[@]} pieces)"
+      fi
+    done
+    return 0
+  }
+  declare -A reported=()
+  for k in "${!pieces[@]}"; do
+    while (( $(jobs -rp | wc -l) >= THREADS )); do wait -n || true; report_done; done
+    IFS=$'\t' read -r pc ps pe <<< "${pieces[k]}"
+    call_piece "$k" "$pc" "$ps" "$pe" &
   done
   wait
-  for c in "${chroms[@]}"; do
-    o="$gdir/chr/$c"
+  report_done
+  for k in "${!pieces[@]}"; do
+    o="$gdir/chr/$k"
     if [[ ! -e "$o.ok" ]]; then
       { cat "$o.view.log" "$o.mpileup.log" "$o.call.log" 2>/dev/null | grep -v '^\[mpileup\] maximum number\|^\[mpileup\] [0-9]* samples in\|^Note:' | hide_names | tail -15 >&2; } || true
-      die "whole-genome gVCF: chromosome $c failed (samtools/bcftools messages are above)"
+      die "whole-genome gVCF: piece ${pieces[k]//$'\t'/ } failed (samtools/bcftools messages are above)"
     fi
   done
-  parts=(); for c in "${chroms[@]}"; do parts+=("$gdir/chr/$c.g.vcf.gz"); done
+  parts=(); for k in "${!pieces[@]}"; do parts+=("$gdir/chr/$k.g.vcf.gz"); done
   bcftools concat "${parts[@]}" -Oz -o "$gvcf" 2> "$gdir/concat.log" \
-    || { tail -15 "$gdir/concat.log" >&2; die "bcftools could not join the chromosomes' gVCFs"; }
+    || { tail -15 "$gdir/concat.log" >&2; die "bcftools could not join the pieces' gVCFs"; }
   index_vcf "$gvcf"
   # read QC (Round 71): the chromosomes' samtools stats, and samtools idxstats of each file
   # (mapped/unmapped reads, X and Y for the sex); idxstats that cannot be read are left out

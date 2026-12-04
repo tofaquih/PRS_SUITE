@@ -27,13 +27,13 @@ Last updated: 2026-12-04 (Round 69). History of every decision: `LOG.md`. Rules 
 
 ## Run jobs from a list (run_case_v2.sh)
 
-`jobs.txt`, one job per line: `CASE PRS_ID FILE [LABEL] [METHODS]` (FILE in data/uploads/CASE/; LABEL, default the file type, names the input when a case has two files of one type; METHODS, the methods for that job only, comma-separated, otherwise `--methods` or the default):
+`jobs.txt`, one job per line: `CASE PRS_ID FILE [LABEL] [METHODS] [THREADS]` (FILE in data/uploads/CASE/; LABEL, default the file type, names the input when a case has two files of one type; METHODS, the methods for that job only, comma-separated, otherwise `--methods` or the default; THREADS, CPU threads for that job only, 1–256, otherwise `-e THREADS=N` or 2. The optional columns go in any order: METHODS by its names, THREADS by being a number, the rest is the LABEL, which therefore cannot be only digits):
 ```
 case001 PGS003866 <the bed file name>
 case001 PGS003866 <the VCF file name>
 case001 PGS003867 <the bed file name>
 case001 PGS003867 <the VCF file name>
-case001 PGS003866 <the CRAM file name>  cram  FullAdj_Global,PGSC_EMP_NearestPop
+case001 PGS003866 <the CRAM file name>  cram  FullAdj_Global,PGSC_EMP_NearestPop  8
 ```
 ```
 bash run_case_v2.sh --fill jobs.txt        # --fill = always fill 0/0 (WGS variant files); --nofill; default auto; --redo
@@ -175,7 +175,7 @@ Detected automatically. Score and PCA sites missing from the file are filled as 
 |---|---|
 | VCF (one or several files of one person) | 01 → 05 → 07 → 08 → 11 (09/10 if IMPUTE=yes) |
 | PLINK | 01 → 04 → 05 → 07 → 08 → 11 (09/10 if IMPUTE=yes) |
-| BAM/CRAM | 01 → 03 → 07 → 08 → 11 (03, Round 66: a whole-genome gVCF, made once per input and reused by every PRS: chromosomes 1–22, `THREADS` at a time, `samtools view` → `bcftools mpileup --gvcf 0` → `bcftools call -m --gvcf 0`, one sample named "person"; then the score + PCA sites taken from it. A CRAM made with another FASTA is read with its own reference fetched by checksum from EBI, cached in `reference/cram_ref_cache/`; sites where the two FASTAs differ are left out and listed) |
+| BAM/CRAM | 01 → 03 → 07 → 08 → 11 (03, Round 66: a whole-genome gVCF, made once per input and reused by every PRS: chromosomes 1–22 in pieces of `GVCF_PIECE_MB` (10 Mb, Round 75), `THREADS` pieces at a time, so every thread stays busy (set THREADS to your number of cores for speed), `samtools view` → `bcftools mpileup --gvcf 0` → `bcftools call -m --gvcf 0`, one sample named "person"; then the score + PCA sites taken from it. A CRAM made with another FASTA is read with its own reference fetched by checksum from EBI, cached in `reference/cram_ref_cache/`; sites where the two FASTAs differ are left out and listed) |
 | FASTQ | 01 → 02 → 03 → 07 → 08 → 11 (a new alignment deletes the old gVCF) |
 | gVCF (bcftools, GATK, DRAGEN; one or several files) | 01 → 05 (once per input) → score + PCA sites from the gVCF → 07 → 08 → 11. Detected automatically (0/0 blocks with `END`); a gVCF and a plain VCF together → stop |
 
@@ -227,6 +227,10 @@ The paper's OR 1.51 = liability R² about 0.04 (LOG Round 50). Simulation settin
 ## Choices I made (veto any of them; see the audit, section B)
 
 `THREADS = nproc`; Beagle-dropped score variants added back; plink2 projection with `no-mean-imputation variance-standardize`; band cutoff ties → more extreme band; rank = % strictly lower, SD with n−1; fill skips positions with other alleles; FASTQ read group / sample name "person" (Round 63; was the file name), duplicates marked; BAM calls need no minimum depth; lift does not complement `hm_inferOtherAllele`; reference records searched ±250 bp around each indel score variant (SNPs: exact position) before normalising.
+
+## Future: GPU calling with NVIDIA Parabricks
+
+The whole-genome gVCF from BAM/CRAM/FASTQ is the slowest step, and samtools/bcftools run on the CPU only. NVIDIA Parabricks (free) runs GATK HaplotypeCaller or DeepVariant on the GPU, with gVCF output, many times faster. Needs: an NVIDIA GPU with at least 16 GB memory, the NVIDIA container toolkit in WSL2/Docker, and its image (~10 GB). It is a different caller (HaplotypeCaller re-assembles each region's haplotypes; DeepVariant uses a neural network), so genotypes differ at low depth, indels and repeats: before switching, call one person both ways and compare the genotypes at the score sites and the PRS results.
 
 ## Open decisions
 

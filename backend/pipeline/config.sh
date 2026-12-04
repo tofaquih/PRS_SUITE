@@ -124,9 +124,14 @@ export PGSC_BIN   # read by prepare_score_sites.py (pgscatalog-format)
 # Java memory for Beagle. Empty = Java's own default. Set e.g. "-Xmx8g" if needed.
 : "${BEAGLE_JAVA_OPTS:=}"
 : "${PRSICE_BIN:=/opt/prsice/PRSice_linux}"
-# CPU threads for bwa, samtools and Beagle, and the number of chromosomes called at
-# once for the whole-genome gVCF of a BAM/CRAM/FASTQ (Round 66). Set per run with -e THREADS=N.
+# CPU threads for bwa, samtools and Beagle, and the number of pieces called at once
+# for the whole-genome gVCF of a BAM/CRAM/FASTQ (Round 66/75). Set per run with
+# -e THREADS=N or the THREADS column of jobs.txt; up to the number of cores speeds up
+# the gVCF about N times.
 : "${THREADS:=2}"
+# The whole-genome gVCF is called in pieces of this many Mb (Round 75), so every
+# thread stays busy until the end (whole chromosomes left threads idle while chr1 ran).
+: "${GVCF_PIECE_MB:=10}"
 
 # ---- Input build -------------------------------------------------------------
 # Empty = detect the build automatically (the default).

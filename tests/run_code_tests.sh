@@ -205,6 +205,41 @@ for v in crai_short crai_other; do
     echo "FAIL cram   index under another name ($v) (log: $T/$v.log)"; fail=1
   fi
 done
+# Round 75: the gVCF called in small pieces (13 kb: 16 pieces per toy chromosome,
+# 3 at a time) = one piece per chromosome: same genotypes at the sites, same variant
+# records, every position covered once (no overlap or gap at the piece borders)
+if GVCF_PIECE_MB=0.013 THREADS=3 bash $P/03_call_genotypes_from_bam.sh $T/pieces.vcf.gz $FASTA_GRCh37 $(cdir cram37)/call_sites.tsv.gz \
+     $T/g_pieces $(one "$W/fastq37/inputs/input/align_*/aligned.bam") > $T/pieces.log 2>&1 \
+   && grep -q "in 32 pieces of 0.013 Mb, 3 at a time" $T/pieces.log && grep -q "21 done (.*/32 pieces)" $T/pieces.log \
+   && python3 - $(one "$W/bam37/inputs/input/gvcf_*/person.g.vcf.gz") $T/g_pieces/person.g.vcf.gz \
+        $(cdir cram37)/input.vcf.gz $T/pieces.vcf.gz <<'EOF'
+import subprocess, sys
+whole, pieces, sites_whole, sites_pieces = sys.argv[1:]
+def q(f, fmt):
+    return subprocess.run(["bcftools", "query", "-f", fmt, f], capture_output=True, text=True, check=True).stdout.splitlines()
+def cover(f):   # every position: by a 0/0 block (POS..END) or a variant record; overlaps found
+    seen, dup = set(), 0
+    for l in q(f, "%CHROM %POS %INFO/END %ALT\n"):
+        c, p, e, alt = l.split()
+        if alt != ".":              # a variant record (0/0 blocks have ALT ".")
+            continue
+        for x in range(int(p), int(e) + 1 if e != "." else int(p) + 1):
+            dup += (c, x) in seen; seen.add((c, x))
+    return seen, dup
+var = lambda f: [l for l in q(f, "%CHROM %POS %REF %ALT [%GT]\n") if l.split()[3] != "."]
+cw, dw = cover(whole); cp, dp = cover(pieces)
+ok = (var(whole) == var(pieces) and cw == cp and dp == 0
+      and q(sites_whole, "%CHROM %POS %REF %ALT [%GT]\n") == q(sites_pieces, "%CHROM %POS %REF %ALT [%GT]\n"))
+print(f"variant records {len(var(whole))} vs {len(var(pieces))}; 0/0 positions {len(cw)} vs {len(cp)}, overlaps {dp}", file=sys.stderr)
+sys.exit(0 if ok else 1)
+EOF
+then
+  echo "PASS pieces gVCF in 32 pieces, 3 at a time = one piece per chromosome (genotypes, variant records, 0/0 positions)"
+else
+  echo "FAIL pieces gVCF in pieces differs from whole chromosomes (log: $T/pieces.log)"; fail=1
+fi
+expect_stop pieces_bad "GVCF_PIECE_MB='0'" env GVCF_PIECE_MB=0 bash $P/03_call_genotypes_from_bam.sh $T/x3.vcf.gz $FASTA_GRCh37 \
+  $(cdir cram37)/call_sites.tsv.gz $T/g_x3 $(one "$W/fastq37/inputs/input/align_*/aligned.bam")
 # two CRAMs and one index in a folder: the index is not taken (it could be the other's)
 mkdir -p $T/crai_two && cp $T/person37.cram $T/crai_two/a.cram && cp $T/person37.cram $T/crai_two/b.cram && cp $T/person37.cram.crai $T/crai_two/x.crai
 expect_stop cram_two "no index found next to it" bash $P/03_call_genotypes_from_bam.sh $T/x2.vcf.gz $FASTA_GRCh37 \
