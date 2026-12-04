@@ -777,7 +777,7 @@ sys.exit(0 if ok else 1)
 EOF
 expect_stop methods_bad "METHODS: unknown method 'bogus'" env METHODS=FullAdj_Global,bogus bash $P/12_score_prs.sh vcf37 input
 expect_stop methods_twice "METHODS: 'FullAdj_Global' is listed twice" env METHODS=FullAdj_Global,FullAdj_Global bash $P/12_score_prs.sh vcf37 input
-expect_stop methods_empty "METHODS is empty" env METHODS= bash $P/12_score_prs.sh vcf37 input
+expect_stop methods_empty "METHODS is empty" env METHODS=, bash $P/12_score_prs.sh vcf37 input
 expect_stop methods_set "method FullAdj_MiddleEast needs the reference set MID" env METHODS=FullAdj_MiddleEast REFPOP_SETS=ALL bash $P/12_score_prs.sh vcf37 input
 expect_stop method_old "METHOD and ADJUST are replaced by METHODS" env METHOD=ours bash $P/12_score_prs.sh vcf37 input
 expect_stop adjust_old "METHOD and ADJUST are replaced by METHODS" env ADJUST=own bash $P/12_score_prs.sh vcf37 input

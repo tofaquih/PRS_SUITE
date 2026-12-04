@@ -29,8 +29,8 @@ parse_methods() {
     || die "METHOD and ADJUST are replaced by METHODS (Round 74), e.g. METHODS=FullAdj_Global,FullAdj_MiddleEast,PGSC_EMP_NearestPop"
   local v out=() seen=" " IFS=,
   run_pgsc=no
-  [[ -n $METHODS ]] || die "METHODS is empty (use one or more of: ${ALL_METHODS// /, })"
   for v in $METHODS; do
+    [[ -n $v ]] || continue
     [[ $seen == *" $v "* ]] && die "METHODS: '$v' is listed twice"
     seen+="$v "
     case " $OUR_METHODS " in
@@ -40,6 +40,7 @@ parse_methods() {
     esac
   done
   ours_methods="${out[*]}"
+  [[ -n $ours_methods || $run_pgsc == yes ]] || die "METHODS is empty (use one or more of: ${ALL_METHODS// /, })"
 }
 
 # Index a bgzipped VCF (overwrite existing index).

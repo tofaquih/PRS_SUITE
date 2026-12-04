@@ -83,7 +83,9 @@ log "PRS $PRS_ID for case $case_id, label $name ($build), genotypes: $([[ $vcf =
 # methods to run and report (METHODS, Round 74)
 parse_methods
 for m in ${ours_methods//,/ }; do   # Global ranks in ALL, MiddleEast in MID; FullAdj_ fits on ALL
-  need_sets=$([[ $m == *_Global || $m == FullAdj_* ]] && echo ALL)" "$([[ $m == *_MiddleEast ]] && echo MID)
+  need_sets=""
+  if [[ $m == *_Global || $m == FullAdj_* ]]; then need_sets+=" ALL"; fi
+  if [[ $m == *_MiddleEast ]]; then need_sets+=" MID"; fi
   for s in $need_sets; do
     [[ " $REFPOP_SETS " == *" $s "* ]] || die "method $m needs the reference set $s in REFPOP_SETS (now '$REFPOP_SETS')"
   done
