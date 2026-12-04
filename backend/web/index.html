@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRS results</title>
+<style>
+  :root {
+    --blue: #244392; --white: #FDFDFC; --indigo: #202249; --purple: #6A2A70; --powder: #ABC0D8;
+    --line: #dde3ec; --muted: #5d6480; --bg: #f3f5f9;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--indigo); background: var(--bg); }
+  header { background: var(--indigo); color: var(--white); padding: 12px 24px; display: flex; gap: 28px; align-items: center; flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  header label { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--powder); }
+  select { font: inherit; padding: 5px 8px; border: 0; border-radius: 6px; background: var(--white); color: var(--indigo); min-width: 140px; }
+  .seg { display: inline-flex; border-radius: 6px; overflow: hidden; border: 1px solid var(--powder); }
+  .seg button { font: inherit; border: 0; background: transparent; color: var(--powder); padding: 5px 12px; cursor: pointer; }
+  .seg button.on { background: var(--powder); color: var(--indigo); font-weight: 600; }
+  main { padding: 18px 24px 40px; display: flex; flex-direction: column; gap: 18px; }
+  .card { background: var(--white); border: 1px solid var(--line); border-radius: 10px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; background: #f7f9fc; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: #eef2f8; }
+  tbody tr.shown { background: #e4ebf5; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .add { font: inherit; width: 26px; height: 26px; border-radius: 6px; border: 1px solid var(--blue); background: var(--white); color: var(--blue); cursor: pointer; font-weight: 700; line-height: 1; }
+  .add:hover { background: var(--blue); color: var(--white); }
+  .badge { display: inline-block; border-radius: 5px; padding: 2px 7px; font-size: 12px; font-weight: 600; }
+  .b-very-low { background: var(--blue); color: var(--white); }
+  .b-low { background: var(--powder); color: var(--indigo); }
+  .b-normal { background: #eceff4; color: var(--indigo); }
+  .b-high { background: #d9c3dc; color: var(--purple); }
+  .b-very-high { background: var(--purple); color: var(--white); }
+  .flag { color: var(--purple); font-weight: 700; }
+  .tiles { display: grid; gap: 16px; }
+  .tile { padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .tile-head { display: flex; justify-content: space-between; align-items: start; gap: 10px; }
+  .tile h2 { font-size: 15px; margin: 0; }
+  .meta { color: var(--muted); font-size: 12.5px; }
+  .icons { display: flex; gap: 6px; }
+  .icon { font: inherit; border: 1px solid var(--line); background: var(--white); border-radius: 6px; width: 30px; height: 30px; cursor: pointer; color: var(--muted); }
+  .icon.on { background: var(--purple); border-color: var(--purple); color: var(--white); }
+  .warn { background: #f4eef5; border-left: 3px solid var(--purple); color: var(--indigo); border-radius: 4px; padding: 6px 10px; font-size: 12.5px; }
+  .small { font-size: 12px; color: var(--muted); }
+  svg { width: 100%; height: auto; display: block; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); }
+  .sw { display: inline-block; width: 18px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .ok { color: #1d6b3a; font-weight: 600; } .bad { color: #b42318; font-weight: 700; }
+  .toolcheck { font-size: 12.5px; border-radius: 6px; padding: 6px 10px; }
+  .toolcheck.same { background: #eef5f0; color: #1d4a2c; } .toolcheck.diff { background: #fdecec; color: #8a1c1c; }
+  .empty { color: var(--muted); padding: 30px; text-align: center; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  .tt th, .tt td { padding: 4px 8px; font-size: 12.5px; }
+  .fig { position: relative; }
+  .rankbtn { position: absolute; top: 0; right: 0; font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 6px;
+             border: 1px solid var(--powder); background: var(--white); color: var(--muted); cursor: pointer; z-index: 2; }
+  .rankbtn.on { background: var(--indigo); border-color: var(--indigo); color: var(--white); }
+  .tip { position: absolute; display: none; pointer-events: none; background: var(--white); border: 1px solid var(--line);
+         border-radius: 6px; padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(32, 34, 73, .12); white-space: nowrap; z-index: 3; }
+</style>
+</head>
+<body>
+<header>
+  <h1>PRS results</h1>
+  <label>Case <select id="case"></select></label>
+  <label>Tool <span class="seg" id="tool"><button data-v="plink2" class="on">plink2</button><button data-v="prsice2">PRSice-2</button></span></label>
+</header>
+<main>
+  <div class="card" style="overflow-x:auto"><table>
+    <thead><tr><th></th><th>Trait</th><th>PRS</th><th>Input · run</th><th class="num">Variants</th>
+      <th>ALL (z / rank)</th><th>MID (z / rank)</th><th title="plink2 and PRSice-2 give the same raw score">plink2 = PRSice-2</th><th></th></tr></thead>
+    <tbody id="rows"></tbody></table></div>
+  <div class="tiles" id="tiles"></div>
+</main>
+<script>
+// Palette (user): French Blue #244392, White #FDFDFC, Space Indigo #202249, Velvet Purple #6A2A70, Powder Blue #ABC0D8
+const C = { blue: "#244392", white: "#FDFDFC", indigo: "#202249", purple: "#6A2A70", powder: "#ABC0D8", muted: "#5d6480" };
+const SETS = { ALL: { color: C.blue, fill: C.powder }, MID: { color: C.purple, fill: C.purple } };
+const state = { tool: "plink2", rows: [], tiles: [], ref: {} };   // tiles: [{key, pinned, row}]
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const f = (x, d = 1) => (x === null || x === undefined || Number.isNaN(x)) ? "–" : Number(x).toFixed(d);
+const sci = (x) => (x === null || x === undefined) ? "–" : Number(x).toExponential(3);
+const badge = (b) => `<span class="badge b-${String(b).replace(/\s+/g, "-")}">${esc(b)}</span>`;
+const toolName = (t) => t === "plink2" ? "plink2" : "PRSice-2";
+const trait = (r) => r.result.prs?.trait_reported || r.result.prs?.trait_mapped || "–";
+const toolsAgree = (res) => Object.values(res.tools_agree_on_person_raw_score || {}).length > 0 &&
+  Object.values(res.tools_agree_on_person_raw_score).every(Boolean);
+const runName = (run) => ({ prs: "normal input", prs_fill: "variants-only, 0/0 filled", prs_nofill: "variants-only, no fill" }[run] || run);
+async function getJSON(url) { const r = await fetch(url); if (!r.ok) throw new Error(url + ": " + r.status); return r.json(); }
+
+$("tool").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  [...$("tool").children].forEach((x) => x.classList.toggle("on", x === b));
+  state.tool = b.dataset.v; renderRows(); renderTiles();
+});
+
+async function loadCases() {
+  const cases = await getJSON("/api/cases");
+  $("case").innerHTML = cases.map((c) => `<option>${esc(c)}</option>`).join("");
+  if (!cases.length) { $("rows").innerHTML = `<tr><td colspan="9" class="empty">No results found.</td></tr>`; return; }
+  await loadCase();
+}
+async function loadCase() {
+  state.rows = await getJSON(`/api/case/${encodeURIComponent($("case").value)}`);
+  state.tiles = state.tiles.filter((t) => t.pinned);              // switching case keeps only pinned tiles
+  if (state.rows.length) await show(state.rows[0].key, false);
+  else { renderRows(); renderTiles(); }
+}
+$("case").addEventListener("change", loadCase);
+
+async function refFor(row) {
+  if (!(row.key in state.ref)) {
+    try { state.ref[row.key] = await getJSON(`/api/refscores/${[row.case, row.prs, row.label, row.run].map(encodeURIComponent).join("/")}`); }
+    catch (e) { state.ref[row.key] = null; }
+  }
+}
+// click on a row: it replaces the unpinned tiles; "+": it is added next to them
+async function show(key, add) {
+  const row = state.rows.find((r) => r.key === key); if (!row) return;
+  await refFor(row);
+  if (!state.tiles.some((t) => t.key === key)) {
+    if (!add) state.tiles = state.tiles.filter((t) => t.pinned);
+    state.tiles.push({ key, pinned: false, row });
+  }
+  renderRows(); renderTiles();
+}
+
+function renderRows() {
+  if (!state.rows.length) { $("rows").innerHTML = `<tr><td colspan="9" class="empty">No scored runs for this case.</td></tr>`; return; }
+  $("rows").innerHTML = state.rows.map((r) => {
+    const s = r.result.tools[state.tool]?.sets || {};
+    const cell = (x) => x ? `${badge(x.band_z)} ${f(x.percentile_z)} / ${badge(x.band_rank)} ${f(x.percentile_rank)}` : "–";
+    const flag = Object.values(s).some((x) => x.bands_disagree) ? `<span class="flag" title="z and rank give different bands">≠</span>` : "";
+    const shown = state.tiles.some((t) => t.key === r.key) ? "shown" : "";
+    return `<tr class="${shown}" data-key="${esc(r.key)}"><td><button class="add" title="Add as a tile next to the others" data-add="${esc(r.key)}">+</button></td>
+      <td>${esc(trait(r))}</td><td><b>${esc(r.prs)}</b></td><td>${esc(r.label)} · ${esc(r.run)}</td>
+      <td class="num">${r.result.variants?.used ?? "–"}</td><td>${cell(s.ALL)}</td><td>${cell(s.MID)}</td>
+      <td>${toolsAgree(r.result) ? `<span class="ok">✓ same</span>` : `<span class="bad">✗ DIFFERENT</span>`}</td><td>${flag}</td></tr>`;
+  }).join("");
+  $("rows").querySelectorAll("tr[data-key]").forEach((tr) => tr.addEventListener("click", (e) => {
+    const add = e.target.closest("[data-add]");
+    show(add ? add.dataset.add : tr.dataset.key, Boolean(add));
+  }));
+}
+
+// ---- plot: ALL and MID reference distributions on one z axis (each set standardised with
+// its own mean and SD), one band bar drawn with the same x scale (so it always lines up),
+// the person's z as a solid line per set (main result); rank as a dotted line per set,
+// only when the tile's "rank" button is on (placed at the z that has that percentile
+// on the normal curve, so it falls in the band of the rank percentile). Hover for details.
+function kde(values, xs) {
+  const n = values.length, mean = values.reduce((a, b) => a + b, 0) / n;
+  const sd = Math.sqrt(values.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, n - 1));
+  const h = 1.06 * sd * Math.pow(n, -0.2) || 1e-9, k = 1 / (n * h * Math.sqrt(2 * Math.PI));
+  return xs.map((x) => k * values.reduce((a, v) => a + Math.exp(-0.5 * ((x - v) / h) ** 2), 0));
+}
+function invNorm(p) {   // z with normal-curve percentile p (0..1), Acklam's approximation
+  const a = [-39.6968302866538, 220.946098424521, -275.928510446969, 138.357751867269, -30.6647980661472, 2.50662827745924];
+  const b = [-54.4760987982241, 161.585836858041, -155.698979859887, 66.8013118877197, -13.2806815528857];
+  const c = [-0.00778489400243029, -0.322396458041136, -2.40075827716184, -2.54973253934373, 4.37466414146497, 2.93816398269878];
+  const d = [0.00778469570904146, 0.32246712907004, 2.445134137143, 3.75440866190742];
+  if (p <= 0) return -Infinity; if (p >= 1) return Infinity;
+  const pl = 0.02425;
+  if (p < pl) { const q = Math.sqrt(-2 * Math.log(p)); return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1); }
+  if (p > 1 - pl) { const q = Math.sqrt(-2 * Math.log(1 - p)); return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1); }
+  const q = p - 0.5, r = q * q;
+  return (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+}
+const normPct = (z) => { // normal-curve percentile of z (0..100)
+  const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2);
+  const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+  return 100 * (z > 0 ? 1 - p : p);
+};
+const CUTS = [10, 20, 80, 90].map((p) => invNorm(p / 100));   // band cutoffs on the z axis
+const BAND_COLS = [[C.blue, .55], [C.powder, .9], ["#eceff4", 1], ["#d9c3dc", 1], [C.purple, .75]];
+const plots = {};   // tile key -> data for the hover
+
+function plot(t, width) {
+  const row = t.row, ref = state.ref[row.key]?.[state.tool], sets = row.result.tools[state.tool]?.sets || {};
+  const names = ["ALL", "MID"].filter((s) => ref?.[s]?.length && sets[s]);
+  if (!names.length) return `<div class="small">No reference scores for this tool.</div>`;
+  const W = Math.max(320, Math.round(width)), L = 16, R = 16, T = 30, ph = 270, pw = W - L - R;
+  const BY = T + ph + 6, BH = 14, H = BY + BH + 40;    // band bar right under the curves, then ticks and title
+  // each set standardised with its own reference mean and SD (as the pipeline's z)
+  const zs = Object.fromEntries(names.map((s) => [s, ref[s].map((v) => (v - sets[s].reference_adjusted_mean) / sets[s].reference_adjusted_sd).sort((a, b) => a - b)]));
+  const pz = Object.fromEntries(names.map((s) => [s, sets[s].z]));
+  const rz = Object.fromEntries(names.map((s) => [s, invNorm(sets[s].percentile_rank / 100)]));
+  let lo = Math.min(-3.5, ...names.map((s) => zs[s][0]), ...names.map((s) => pz[s]));
+  let hi = Math.max(3.5, ...names.map((s) => zs[s][zs[s].length - 1]), ...names.map((s) => pz[s]));
+  lo = Math.floor(lo * 2) / 2 - 0.25; hi = Math.ceil(hi * 2) / 2 + 0.25;
+  const X = (x) => L + (Math.min(hi, Math.max(lo, x)) - lo) / (hi - lo) * pw;
+  const xs = Array.from({ length: 200 }, (_, i) => lo + (hi - lo) * i / 199);
+  const dens = Object.fromEntries(names.map((s) => [s, kde(zs[s], xs)]));
+  const ymax = Math.max(...names.flatMap((s) => dens[s])), Y = (d) => T + ph - d / ymax * ph;
+  let g = "";
+  names.forEach((s) => {
+    const pts = xs.map((x, i) => `${X(x).toFixed(1)},${Y(dens[s][i]).toFixed(1)}`).join(" ");
+    g += `<polygon points="${X(lo)},${T + ph} ${pts} ${X(hi)},${T + ph}" fill="${SETS[s].fill}" opacity="${s === "ALL" ? .35 : .10}"/>`;
+    g += `<polyline points="${pts}" fill="none" stroke="${SETS[s].color}" stroke-width="1.6" opacity=".75"/>`;
+  });
+  // the band bar: same X() as the curves
+  const edges = [lo, ...CUTS, hi];
+  BAND_COLS.forEach(([c, o], j) => g += `<rect x="${X(edges[j])}" y="${BY}" width="${X(edges[j + 1]) - X(edges[j])}" height="${BH}" fill="${c}" opacity="${o}"/>`);
+  CUTS.forEach((z, j) => {
+    g += `<line x1="${X(z)}" x2="${X(z)}" y1="${T}" y2="${BY + BH}" stroke="${C.indigo}" stroke-width="1" opacity=".12"/>`;
+    g += `<text x="${X(z)}" y="${BY + BH + 12}" font-size="10" text-anchor="middle" fill="${C.muted}">${[10, 20, 80, 90][j]}th</text>`;
+  });
+  for (let z = Math.ceil(lo); z <= Math.floor(hi); z++)
+    g += `<text x="${X(z)}" y="${BY + BH + 25}" font-size="10" text-anchor="middle" fill="${C.indigo}" opacity=".6">${z}</text>`;
+  g += `<text x="${L + pw / 2}" y="${H - 2}" font-size="11" text-anchor="middle" fill="${C.indigo}" opacity=".7">z (SDs from each reference's mean, after PC adjustment) · ${toolName(state.tool)}</text>`;
+  // the person: z solid (always), rank dotted (rank button on); a marker on the band bar for each
+  // a line from the bar up to one common height just above the highest peak, with a circle at each end
+  const topAt = () => T - 14;
+  const yb = BY + BH / 2;
+  names.forEach((s) => {
+    const col = SETS[s].color, xz = X(pz[s]), yt = topAt(pz[s]);
+    g += `<line x1="${xz}" x2="${xz}" y1="${yt}" y2="${yb}" stroke="${col}" stroke-width="3"/>`;
+    g += `<circle cx="${xz}" cy="${yt}" r="6" fill="${col}" stroke="${C.white}" stroke-width="1.5"/>`;
+    g += `<circle cx="${xz}" cy="${yb}" r="6" fill="${col}" stroke="${C.white}" stroke-width="1.5"/>`;
+    if (t.showRank) {
+      const xr = X(rz[s]), yr = topAt(rz[s]);
+      g += `<line x1="${xr}" x2="${xr}" y1="${yr}" y2="${yb}" stroke="${col}" stroke-width="2.5" stroke-dasharray="2 4" stroke-linecap="round"/>`;
+      g += `<circle cx="${xr}" cy="${yr}" r="6" fill="${C.white}" stroke="${col}" stroke-width="2"/>`;
+      g += `<circle cx="${xr}" cy="${yb}" r="6" fill="${C.white}" stroke="${col}" stroke-width="2"/>`;
+    }
+  });
+  g += `<line class="hov" x1="0" x2="0" y1="${T}" y2="${BY + BH}" stroke="${C.indigo}" stroke-width="1" opacity="0"/>`;
+  g += `<rect class="hit" x="${L}" y="${T}" width="${pw}" height="${BY + BH - T}" fill="transparent"/>`;
+  plots[t.key] = { names, sets, zs, pz, rz, X, lo, hi, L, pw, W, showRank: t.showRank };
+  return `<div class="fig" data-fig="${esc(t.key)}">
+    <button class="rankbtn ${t.showRank ? "on" : ""}" data-rank="${esc(t.key)}" title="Show the rank percentile (dotted line)">rank</button>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Reference distributions with the person's position">${g}</svg>
+    <div class="tip"></div></div>
+    <div class="legend">${names.map((s) => `<span><span class="sw" style="background:${SETS[s].color}"></span>${s} reference (${ref[s].length} people)</span>`).join("")}
+    <span>solid line ●: the person's z (main result)${t.showRank ? " · dotted line ○: rank percentile" : ""}</span>
+    <span>bar: bands (10th / 20th / 80th / 90th percentile of the normal curve)</span></div>`;
+}
+
+function bindPlots() {
+  document.querySelectorAll(".fig").forEach((fig) => {
+    const d = plots[fig.dataset.fig]; if (!d) return;
+    const svg = fig.querySelector("svg"), tip = fig.querySelector(".tip"), hov = svg.querySelector(".hov");
+    const below = (arr, z) => { let n = 0; for (const v of arr) { if (v < z) n++; else break; } return 100 * n / arr.length; };
+    svg.querySelector(".hit").addEventListener("mousemove", (e) => {
+      const box = svg.getBoundingClientRect(), k = d.W / box.width, sx = (e.clientX - box.left) * k;
+      const z = d.lo + (sx - d.L) / d.pw * (d.hi - d.lo);
+      // nearest person line within 8 px
+      let best = null;
+      d.names.forEach((s) => {
+        [["z", d.pz[s]], ...(d.showRank ? [["rank", d.rz[s]]] : [])].forEach(([kind, v]) => {
+          const dist = Math.abs(d.X(v) - sx) / k;
+          if (dist < 8 && (!best || dist < best.dist)) best = { s, kind, dist, v };
+        });
+      });
+      let html;
+      if (best) {
+        const st = d.sets[best.s];
+        html = `<b style="color:${SETS[best.s].color}">${best.s} · the person (${best.kind === "z" ? "z" : "rank"})</b>
+          <div>z ${f(st.z, 2)} · percentile by z <b>${f(st.percentile_z)}</b> (${esc(st.band_z)})</div>
+          <div>percentile by rank <b>${f(st.percentile_rank)}</b> (${esc(st.band_rank)})</div>
+          <div>raw ${sci(st.person_raw_score)} · PC-adjusted ${sci(st.person_adjusted_score)}</div>
+          <div>reference: ${st.reference_people} people · PC fit: ${st.pc_regression ? st.pc_regression.pcs + " PCs on " + esc(st.pc_regression.fitted_on) : "–"}</div>`;
+        hov.setAttribute("opacity", 0);
+      } else {
+        const p = normPct(z);
+        html = `<b>z ${f(z, 2)}</b> · normal-curve percentile ${f(p)} (${esc(bandOf(p))})` +
+          d.names.map((s) => `<div style="color:${SETS[s].color}">${s}: ${f(below(d.zs[s], z))}% of the reference below</div>`).join("");
+        hov.setAttribute("x1", sx); hov.setAttribute("x2", sx); hov.setAttribute("opacity", .5);
+      }
+      tip.innerHTML = html; tip.style.display = "block";
+      const fx = e.clientX - fig.getBoundingClientRect().left, fy = e.clientY - fig.getBoundingClientRect().top;
+      const left = fx > fig.clientWidth * 0.6 ? fx - tip.offsetWidth - 14 : fx + 14;
+      tip.style.left = `${left}px`; tip.style.top = `${Math.max(0, fy - 10)}px`;
+    });
+    svg.querySelector(".hit").addEventListener("mouseleave", () => { tip.style.display = "none"; hov.setAttribute("opacity", 0); });
+  });
+  document.querySelectorAll("[data-rank]").forEach((b) => b.addEventListener("click", () => {
+    const t = state.tiles.find((x) => x.key === b.dataset.rank); t.showRank = !t.showRank; renderTiles();
+  }));
+}
+const bandOf = (p) => p <= 10 ? "very low" : p <= 20 ? "low" : p < 80 ? "normal" : p < 90 ? "high" : "very high";
+
+function tile(t, width) {
+  const r = t.row, res = r.result, sets = res.tools[state.tool]?.sets || {}, ii = r.input_info || {};
+  const disagree = Object.entries(sets).filter(([, s]) => s.bands_disagree).map(([k]) => k);
+  const agree = Object.values(res.tools_agree_on_person_raw_score || {}).every(Boolean);
+  const sel = res.variants?.selection || {}, fill = res.input_fill?.score_sites;
+  return `<section class="card tile">
+    <div class="tile-head"><div><h2>${esc(trait(r))} · ${esc(r.prs)}</h2>
+      <div class="meta">case <b>${esc(r.case)}</b> · ${esc(r.label)} · ${esc(runName(r.run))} · ${esc(ii.format || "?")} · ${esc(res.run?.build || ii.build || "?")}</div></div>
+      <div class="icons"><button class="icon ${t.pinned ? "on" : ""}" data-pin="${esc(t.key)}" title="${t.pinned ? "Unpin" : "Pin: keep this tile when switching case"}"><svg viewBox="0 0 24 24" width="15" height="15" style="display:inline;vertical-align:-2px" fill="currentColor"><path d="M15 3l6 6-3 1-3 3 1 5-2 2-4-4-5 5-1-1 5-5-4-4 2-2 5 1 3-3z"/></svg></button>
+        <button class="icon" data-close="${esc(t.key)}" title="Close">✕</button></div></div>
+    ${disagree.length ? `<div class="warn">z and rank give different bands for: ${disagree.map(esc).join(", ")}</div>` : ""}
+    ${(res.notes || []).map((n) => `<div class="warn">${esc(n)}</div>`).join("")}
+    ${plot(t, width)}
+    <table class="tt"><thead><tr><th>Reference</th><th class="num">Raw score</th><th class="num">z</th><th class="num">Percentile (z)</th><th class="num">Percentile (rank)</th><th>Band (z / rank)</th></tr></thead>
+      <tbody>${Object.entries(sets).map(([k, s]) => `<tr><td>${esc(k)} <span class="small">(${s.reference_people})</span></td><td class="num">${sci(s.person_raw_score)}</td>
+        <td class="num">${f(s.z, 2)}</td><td class="num">${f(s.percentile_z)}</td><td class="num">${f(s.percentile_rank)}</td><td>${badge(s.band_z)} ${badge(s.band_rank)}</td></tr>`).join("")}</tbody></table>
+    <details><summary>Details</summary>
+      <div class="small">Variants used ${res.variants?.used ?? "–"} of ${res.variants?.usable ?? "–"} usable (${res.variants?.weight_file ?? "–"} in the weight file).
+        Left out: not in person ${sel.not_in_person ?? "–"}, genotype missing ${sel.person_genotype_missing ?? "–"}, not in reference ${sel.not_in_reference ?? "–"}, A/T–C/G ${sel.ambiguous_AT_CG ?? "–"}.</div>
+      ${fill ? `<div class="small">0/0 fill: filled ${fill["filled_0/0"]}, already in file ${fill.in_cleaned_vcf}, removed by cleaning and not filled ${fill.in_original_but_removed_by_cleaning_not_filled}.</div>` : ""}
+      <div class="small">plink2 and PRSice-2 raw scores agree: ${agree ? "yes" : "NO"} · PCA: ${res.pca?.pcs} PCs, ${res.pca?.variants} variants, ${res.pca?.reference_people_unrelated} unrelated reference people.</div>
+      <div class="small">Weight file: ${esc(res.prs?.weight_file)}${res.prs?.citation ? " · " + esc(res.prs.citation) : ""}</div>
+      <div class="small">${esc(res.band_rule)}</div>
+    </details></section>`;
+}
+
+function renderTiles() {
+  const n = state.tiles.length;
+  $("tiles").style.gridTemplateColumns = `repeat(${Math.min(Math.max(n, 1), 3)}, minmax(0, 1fr))`;
+  const cols = Math.min(Math.max(n, 1), 3), gap = 16, pad = 36;
+  const width = ($("tiles").clientWidth - gap * (cols - 1)) / cols - pad;      // plot drawn at the tile's real width
+  $("tiles").innerHTML = n ? state.tiles.map((t) => tile(t, width)).join("") : `<div class="empty">Click a row to show it here; + adds it next to the others.</div>`;
+  bindPlots();
+  $("tiles").querySelectorAll("[data-pin]").forEach((b) => b.addEventListener("click", () => {
+    const t = state.tiles.find((x) => x.key === b.dataset.pin); t.pinned = !t.pinned; renderTiles();
+  }));
+  $("tiles").querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => {
+    state.tiles = state.tiles.filter((x) => x.key !== b.dataset.close); renderRows(); renderTiles();
+  }));
+}
+
+let resizeTimer;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderTiles, 150); });
+loadCases().catch((e) => { $("tiles").innerHTML = `<div class="empty">Could not load results: ${esc(e.message)}</div>`; });
+</script>
+</body>
+</html>

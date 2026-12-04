@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# Run PRS jobs listed in a text file. Run on the HOST (WSL) from ~/prs_estimate.
+#
+# Usage:
+#   bash run_case_v2.sh [options] JOBS.txt
+#
+# JOBS.txt: one job per line, 3 columns separated by spaces or tabs:
+#   CASE   PRS_ID   FILE
+#   case001  PGS003866  person.bed
+#   case001  PGS003866  person.vcf.gz
+#   case001  PGS003867  person.vcf.gz
+# Empty lines and lines starting with # are skipped.
+#   CASE    a folder in data/uploads/
+#   PRS_ID  which PRS; its weight files are found by name in reference/prs_weights/
+#   FILE    a file in data/uploads/CASE/ (.vcf/.vcf.gz/.bcf, .bed, .bam/.cram,
+#           .fastq.gz; for paired FASTQ give R1,R2 separated by a comma).
+#           Its type (vcf, bed, bam, fastq) is the label: results go to
+#           data/results/CASE/PRS_ID/TYPE/. Other PRSs and inputs are never touched.
+#
+# For every job: step 1 (run_pipeline.sh) prepares the PRS's weights; it reuses
+# the cleaning of the same file if that was already done (for any PRS; kept in
+# data/work/CASE/inputs/TYPE/). Step 2 (PRS, 12_score_prs.sh) always runs.
+# After a successful step 2 the PRS intermediate files (data/work/CASE/PRS_ID/TYPE/
+# prs*, pgsc*) are deleted; the results stay in data/results/.
+#
+# Options (for every job):
+#   --fill     always fill missing sites as 0/0 (FILL_HOM_REF=yes; for WGS/exome
+#              variant files, also those with a few 0/0 records)
+#   --nofill   never fill (FILL_HOM_REF=no)
+#              default: fill only when the file has no 0/0 at all (FILL_HOM_REF=auto)
+#   --method ours|pgsc|both   which PRS method (default ours):
+#              ours  our ALL/MID method (results in .../prs_fill/ etc.)
+#              pgsc  the PGS Catalog method: pgsc_calc's steps with PGS Catalog's tools
+#                    (matching, ancestry, PRS; results in .../pgsc_fill/ etc.)
+#              both  both, side by side
+#   --adjust LIST  which adjustment(s) to report, comma-separated, no spaces; the first
+#              is the main result (default own,pgsc_empirical):
+#              own             ours: each reference set fitted on its own people
+#              all             ours: one fit on ALL reference people, ranked within each set
+#              none            ours: no PC adjustment
+#              pgsc_empirical  PGS Catalog: closest population, no PC adjustment
+#              e.g. --adjust own,all,pgsc_empirical
+#   --redo     delete the job's earlier results and work files (that
+#              CASE/PRS_ID/TYPE, and the cleaning of that CASE/TYPE) and redo both steps
+#   -e NAME=VALUE  a setting passed to the pipeline, e.g. -e THREADS=4 (repeatable);
+#              -e RUN_TAG=X writes the PRS results to prs_fill_X (etc.) so earlier
+#              results of the same CASE/PRS_ID/TYPE are kept
+#
+# Containers are kept, named CASE_PRS_TYPE and CASE_PRS_TYPE_prs, with the date
+# and time added so a rerun never clashes. A failing job is reported and the
+# next job runs; a summary is printed at the end. The input file names are never
+# printed (Round 63): jobs are named by their line in the jobs file and their type.
+set -uo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+usage() { awk 'NR > 1 && /^#/ {sub(/^# ?/, ""); print; next} NR > 1 {exit}' "$0"; exit 1; }
+
+fill=auto redo=no envs=() pos=()
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --fill) fill=yes; shift ;;
+    --nofill) fill=no; shift ;;
+    --redo) redo=yes; shift ;;
+    --method) case ${2:-} in ours|pgsc|both) envs+=(-e METHOD="$2") ;; *) echo "--method needs ours, pgsc or both"; usage ;; esac; shift 2 ;;
+    --adjust) [[ ${2:-} =~ ^(own|all|none|pgsc_empirical)(,(own|all|none|pgsc_empirical))*$ ]] \
+                || { echo "--adjust needs a comma list (no spaces) of own, all, none, pgsc_empirical"; usage; }
+              envs+=(-e ADJUST="$2"); shift 2 ;;
+    -e) envs+=(-e "${2:-}"); shift 2 ;;
+    -h|--help) usage ;;
+    -*) echo "unknown option: $1"; usage ;;
+    *) pos+=("$1"); shift ;;
+  esac
+done
+[[ ${#pos[@]} -eq 1 && -f ${pos[0]} ]] || { echo "give one jobs file (CASE PRS_ID FILE per line)"; usage; }
+# each job: "LINE_NUMBER<TAB>CASE PRS FILE" (the line number names the job on screen)
+mapfile -t jobs < <(tr -d '\r' < "${pos[0]}" | awk '!/^[[:space:]]*#/ && NF {print NR "\t" $0}')
+[[ ${#jobs[@]} -gt 0 ]] || { echo "no jobs in ${pos[0]}"; exit 1; }
+
+M=(-v "$ROOT/reference:/app/reference" -v "$ROOT/data:/app/data" -v "$ROOT/logs:/app/logs")
+stamp() { date +%Y%m%d_%H%M%S; }
+
+type_of() {   # file name -> vcf | bed | bam | fastq
+  case $1 in
+    *.vcf|*.vcf.gz|*.vcf.bgz|*.bcf) echo vcf ;;
+    *.bed) echo bed ;;
+    *.bam|*.cram) echo bam ;;
+    *.fastq|*.fq|*.fastq.gz|*.fq.gz) echo fastq ;;
+    *) echo "" ;;
+  esac
+}
+
+run_job() {   # run_job JOB_LABEL CASE PRS FILE   (JOB_LABEL: "job N/M (line L)")
+  local jl=$1 case=$2 prs=$3 fspec=$4 type files=() f
+  IFS=, read -ra names <<< "$fspec"
+  type=$(type_of "${names[0]}")
+  [[ -n $type ]] || { echo "ERROR: $jl: the file is not a vcf, bed, bam/cram or fastq" >&2; return 1; }
+  for f in "${names[@]}"; do
+    [[ $(type_of "$f") == "$type" ]] || { echo "ERROR: $jl: mixed file types" >&2; return 1; }
+    [[ -s "$ROOT/data/uploads/$case/$f" ]] || { echo "ERROR: $jl: its file is not in data/uploads/$case/" >&2; return 1; }
+    files+=("/app/data/uploads/$case/$f")
+  done
+  local res="data/results/$case/$prs/$type" work="data/work/$case/$prs/$type" name="${case}_${prs}_${type}"
+  local inputs="data/work/$case/inputs/$type"
+  echo; echo "=== $jl: $case / $prs / $type"
+
+  if [[ $redo == yes ]]; then
+    # the cleaning of a file (shared by its PRSs) is deleted once per run, not again
+    # for the next PRS of the same file (Round 62)
+    local del=("/app/$res" "/app/$work")
+    [[ -n ${cleaned_redo[$case/$type]:-} ]] || { del+=("/app/$inputs"); cleaned_redo[$case/$type]=1; }
+    echo "--- deleting earlier results and work files of $case / $prs / $type"
+    docker run --rm -v "$ROOT/data:/app/data" prs_estimate rm -rf "${del[@]}" || return 1
+  fi
+
+  # step 1: weights, and cleaning unless already done for this file
+  echo "--- step 1: weights and cleaning (cleaning is reused if already done for this file)"
+  docker run --name "${name}_$(stamp)" "${M[@]}" -e PRS_ID="$prs" "${envs[@]}" prs_estimate \
+    bash /app/pipeline/run_pipeline.sh "$case" "$type" "${files[@]}" || return 1
+
+  # step 2: PRS
+  echo "--- step 2: PRS (fill: $fill)"
+  docker run --name "${name}_prs_$(stamp)" "${M[@]}" -e PRS_ID="$prs" -e FILL_HOM_REF="$fill" "${envs[@]}" prs_estimate \
+    bash /app/pipeline/12_score_prs.sh "$case" "$type" || return 1
+  # the PRS results are in data/results/...; its intermediate files are deleted
+  # (the cleaned files in the work folder stay: step 1's skip and the 0/0 fill use them)
+  echo "--- deleting the PRS intermediate files ($work/prs*)"
+  docker run --rm -v "$ROOT/data:/app/data" prs_estimate sh -c "rm -rf /app/$work/prs /app/$work/prs_* /app/$work/pgsc /app/$work/pgsc_*"
+}
+
+ok=() failed=(); declare -A cleaned_redo=()
+n_jobs=${#jobs[@]}; j=0
+for line in "${jobs[@]}"; do
+  j=$((j + 1))
+  IFS=$'\t' read -r ln rest <<< "$line"
+  read -r c p f extra <<< "$rest"
+  jl="job $j/$n_jobs (line $ln)"
+  if [[ -z ${f:-} || -n ${extra:-} ]]; then
+    echo "ERROR: $jl needs exactly 3 columns (CASE PRS_ID FILE)" >&2; failed+=("$jl"); continue
+  fi
+  t=$(type_of "${f%%,*}")
+  if run_job "$jl" "$c" "$p" "$f"; then ok+=("$jl: $c $p ${t:-?}"); else failed+=("$jl: $c $p ${t:-?}"); echo "=== FAILED: $jl"; fi
+done
+
+echo; echo "=== finished: ${#ok[@]} ok, ${#failed[@]} failed"
+for j in "${ok[@]}"; do echo "  ok      $j"; done
+for j in "${failed[@]}"; do echo "  FAILED  $j"; done
+[[ ${#failed[@]} -eq 0 ]]

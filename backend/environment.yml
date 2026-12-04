@@ -1,0 +1,22 @@
+name: prs_estimate
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.13
+  - openjdk=27.0.1.1
+  - plink=1.90
+  - plink2=2.0.0b1.post4
+  - bcftools=1.25
+  - htslib=1.25
+  - samtools=1.25
+  - bwa=0.7.19
+  - crossmap=0.7.4
+  - pandas=3.1.2
+  - numpy=2.4.6
+  - scipy=1.17.1
+  - fastapi
+  - uvicorn
+  - python-multipart
+  - curl
+  - matplotlib-base=3.11.2
