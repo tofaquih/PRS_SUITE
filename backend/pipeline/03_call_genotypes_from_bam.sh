@@ -20,7 +20,9 @@
 #      the pieces joined in genome order with bcftools concat (a 0/0 block crossing a
 #      border is two blocks: same genotypes); one sample -> named "person"
 #      (not the read group's name, Round 63)
-#      and read_qc.json (prs_helpers.py read_qc: samtools stats + idxstats)
+#      and read_qc.json (prs_helpers.py read_qc: samtools stats + idxstats), and
+#      covered_regions.bed.gz: the gVCF records with FORMAT/DP >= MIN_DP as BED
+#      (bcftools query; Round 76)
 #   2. the genotypes at the sites from the gVCF (gvcf_at_sites, lib.sh): a site in a
 #      0/0 block is 0/0 with the site's alleles, a site with no reads is missing
 #      (genotypes below MIN_DP / MIN_GQ are set to missing in cleaning, 07)
@@ -224,6 +226,14 @@ else
   rm -rf "$gdir/chr" "$gdir/concat.log" "$gdir"/idxstats*.tsv
   echo "$gkey" > "$gdir/done.json"      # written last: marks the gVCF as complete
   log "whole-genome gVCF written: $(bcftools index -n "$gvcf") records ($(du -h "$gvcf" | cut -f1))"
+fi
+# the regions the reads cover with depth >= MIN_DP (Round 76): the gVCF's 0/0 blocks and
+# variants carry FORMAT/DP (a block's lowest), written as BED by bcftools; also made for
+# a gVCF made before this round
+if [[ ! -s "$gdir/covered_regions.bed.gz" ]]; then
+  bcftools query -i "FMT/DP>=$MIN_DP" -f '%CHROM\t%POS0\t%END\n' "$gvcf" | bgzip > "$gdir/covered_regions.tmp.bed.gz"
+  mv -f "$gdir/covered_regions.tmp.bed.gz" "$gdir/covered_regions.bed.gz"
+  log "covered regions (depth >= $MIN_DP): $(zcat "$gdir/covered_regions.bed.gz" | wc -l) regions"
 fi
 unlock "$gdir.lock"
 

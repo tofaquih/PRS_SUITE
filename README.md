@@ -130,6 +130,9 @@ data/results/CASE/PRS_ID/LABEL/          only what you read
   prs_info.json          the weight file's header lines, file name, columns used
   qc.json                call rate, heterozygosity (meaningless for variants-only files)
   coverage_report.json   score variants found at each stage
+  covered_regions.bed.gz FASTQ/BAM/CRAM only (Round 76): regions the reads cover with depth >= MIN_DP (10), the
+                         whole-genome gVCF's records with FORMAT/DP >= 10 written by bcftools query; usable as
+                         CAPTURE_BED for an exome VCF of the same person (same build)
   prs/ or prs_fill/ or prs_nofill/
     prs_result.json      everything about the score (below)
     score_file.tsv       the variants actually used, with effect allele and weight
@@ -227,10 +230,6 @@ The paper's OR 1.51 = liability R² about 0.04 (LOG Round 50). Simulation settin
 ## Choices I made (veto any of them; see the audit, section B)
 
 `THREADS = nproc`; Beagle-dropped score variants added back; plink2 projection with `no-mean-imputation variance-standardize`; band cutoff ties → more extreme band; rank = % strictly lower, SD with n−1; fill skips positions with other alleles; FASTQ read group / sample name "person" (Round 63; was the file name), duplicates marked; BAM calls need no minimum depth; lift does not complement `hm_inferOtherAllele`; reference records searched ±250 bp around each indel score variant (SNPs: exact position) before normalising.
-
-## Tool: covered regions from FASTQ (`tools/fastq_coverage_bed.sh`, outside the pipeline)
-
-For an exome VCF whose capture BED is unknown: run the person's FASTQ through the pipeline once, then take the regions its whole-genome gVCF covers with depth ≥ 10 (`bcftools query -i 'FMT/DP>=10' -f '%CHROM\t%POS0\t%END\n'`) as the VCF's `CAPTURE_BED`. Writes the BED and a copy without "chr". Usage in the script's header.
 
 ## Future: GPU calling with NVIDIA Parabricks
 

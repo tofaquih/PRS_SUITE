@@ -185,6 +185,14 @@ n_sites=$(zcat $W/bam37/TOY000001/input/score_sites.GRCh37.tsv.gz | wc -l)
 n_called=$(bcftools index -n $(cdir bam37)/input.vcf.gz)
 if (( n_called > n_sites )); then echo "PASS calls  bam37: $n_called sites called (score sites $n_sites + PCA sites)"
 else echo "FAIL calls  bam37: $n_called sites called, score sites $n_sites (PCA sites missing)"; fail=1; fi
+# Round 76: covered regions (gVCF records with DP >= MIN_DP, bcftools query) in the results of reads input
+g=$(one "$W/bam37/inputs/input/gvcf_*/person.g.vcf.gz")
+if cmp -s <(zcat $R/bam37/TOY000001/input/covered_regions.bed.gz) <(bcftools query -i 'FMT/DP>=10' -f '%CHROM\t%POS0\t%END\n' $g) \
+   && [[ -s $R/fastq37/TOY000001/input/covered_regions.bed.gz && -s $R/cram37/TOY000001/input/covered_regions.bed.gz && ! -e $R/vcf37/TOY000001/input/covered_regions.bed.gz ]]; then
+  echo "PASS cover  covered_regions.bed.gz for FASTQ/BAM/CRAM = gVCF records with DP >= 10; none for a VCF"
+else
+  echo "FAIL cover  covered_regions.bed.gz"; fail=1
+fi
 # CRAM stops: no index; compressed against another reference (same names, one base changed)
 cp $T/person37.cram $T/noindex.cram
 expect_stop cram_noindex "no index found next to it" bash $P/03_call_genotypes_from_bam.sh $T/x1.vcf.gz $FASTA_GRCh37 \

@@ -271,7 +271,10 @@ python3 "$P/11_score_variant_coverage_report.py" "$res/coverage_report" \
   "$work/score_variants.$build.tsv" "${stages[@]}"
 
 # 8. copy the results you read to data/results/CASE/PRS_ID/LABEL/ (no genotype
-#    files: those stay in the work folders)
+#    files: those stay in the work folders); reads: the covered regions (Round 76)
+if (( ${#bam_files[@]} )) && [[ -s "$gdir/covered_regions.bed.gz" ]]; then
+  cp "$gdir/covered_regions.bed.gz" "$final/"
+fi
 for f in input_info.json qc.json coverage_report.json prs_info.json; do
   if [[ -e "$res/$f" ]]; then cp "$res/$f" "$final/"; fi
 done
