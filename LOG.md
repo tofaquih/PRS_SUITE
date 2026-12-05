@@ -590,3 +590,8 @@ User: case004 is an exome VCF (161,759 variant records, no 0/0, two FASTQ files 
 - User: the separate script (no PRS) is still wanted. tools/fastq_coverage_bed.sh back, standard tools only: bwa mem | samtools fixmate -m | samtools sort, samtools markdup, bcftools mpileup --gvcf 0,MIN_DP | bcftools call --gvcf per chromosome 1-22 (xargs -P THREADS), bcftools concat, bcftools query -i 'FMT/DP>=MIN_DP' as BED. Checked on the toy FASTQ: its covered_regions.bed.gz is identical to the pipeline's for the same reads.
 - User: the script is not part of the PRS or the cases: it takes an output NAME and writes data/exomebeds/NAME.bed.gz (work files in data/exomebeds/work/NAME/). Checked on the toy FASTQ (same BED as before).
 - tools/fastq_coverage_bed.sh: takes one FASTQ (single-end) or two (R1 R2, paired), not always two; threads now -e THREADS=N (default 4). Still standalone (its own bwa mem step).
+
+## Round 77: VCF without header definitions
+- case004's VCF has only ##fileformat and #CHROM: no ##contig, ##FILTER, ##INFO or ##FORMAT lines. Reading it as text works (warnings), but writing BCF (07, genotype_qc) stopped: "Tag not defined in header".
+- 05_merge_vcfs.sh: when an input VCF has no ##contig or no ##FORMAT lines, the missing lines for the chromosomes, FILTERs, INFO and FORMAT tags used in its records are added (bcftools reheader -h). GT, DP, GQ, AD, PL and INFO/END get their VCF-spec types; other tags Number=. Type=String (INFO without a value: Flag). The log says how many lines were added.
+- Test: the toy VCF cut to ##fileformat + #CHROM gives the same genotypes as the full file.

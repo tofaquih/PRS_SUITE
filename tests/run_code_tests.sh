@@ -180,6 +180,17 @@ run bam38        -- $(one "$W/fastq38/inputs/input/align_*/aligned.bam")
 # CRAM: the toy BAM compressed against the GRCh37 FASTA, with its .crai
 samtools view -C -T $FASTA_GRCh37 -o $T/person37.cram $(one "$W/fastq37/inputs/input/align_*/aligned.bam") && samtools index $T/person37.cram
 run cram37       -- $T/person37.cram
+# a VCF whose header has only ##fileformat and #CHROM (no contig/FILTER/INFO/FORMAT
+# lines): 05 adds the missing lines (bcftools reheader); same genotypes as the full file
+{ echo '##fileformat=VCFv4.2'; grep -v '^##' $X/person_array_GRCh37.vcf; } > $T/nohdr.vcf
+run vcfnohdr     -- $T/nohdr.vcf
+if grep -q "header line(s) missing" $T/vcfnohdr.log \
+   && cmp -s <(bcftools query -f '%CHROM %POS %REF %ALT [%GT]\n' $(cdir vcfnohdr)/genotypes.pre_imputation.vcf.gz) \
+             <(bcftools query -f '%CHROM %POS %REF %ALT [%GT]\n' $(cdir vcf37)/genotypes.pre_imputation.vcf.gz); then
+  echo "PASS header vcf without header definitions: lines added, same genotypes as vcf37"
+else
+  echo "FAIL header vcf without header definitions (log: $T/vcfnohdr.log)"; fail=1
+fi
 # BAM/CRAM calls include the PCA sites: more records than score sites
 n_sites=$(zcat $W/bam37/TOY000001/input/score_sites.GRCh37.tsv.gz | wc -l)
 n_called=$(bcftools index -n $(cdir bam37)/input.vcf.gz)
