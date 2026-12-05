@@ -23,15 +23,15 @@ for f in "$@"; do
       grep '^##' <<< "$hdr"
       cut -f1 "$tmpd/cols.txt" | uniq | sort -u | while read -r k; do
         grep -q "^##contig=<ID=$k[,>]" <<< "$hdr" || echo "##contig=<ID=$k>"; done
-      cut -f2 "$tmpd/cols.txt" | tr ';' '\n' | sort -u | grep -vx -e PASS -e . | while read -r k; do
+      cut -f2 "$tmpd/cols.txt" | tr ';' '\n' | sort -u | { grep -vx -e PASS -e . || true; } | while read -r k; do
         grep -q "^##FILTER=<ID=$k," <<< "$hdr" || echo "##FILTER=<ID=$k,Description=\"not defined in the input\">"; done
-      cut -f3 "$tmpd/cols.txt" | tr ';' '\n' | grep -vx . | sort -u | while read -r k; do
+      cut -f3 "$tmpd/cols.txt" | tr ';' '\n' | { grep -vx . || true; } | sort -u | while read -r k; do
         id=${k%%=*}; grep -q "^##INFO=<ID=$id," <<< "$hdr" && continue
         if [[ $id == END ]]; then echo '##INFO=<ID=END,Number=1,Type=Integer,Description="End position">'
         elif [[ $k == *=* ]]; then echo "##INFO=<ID=$id,Number=.,Type=String,Description=\"not defined in the input\">"
         else echo "##INFO=<ID=$id,Number=0,Type=Flag,Description=\"not defined in the input\">"; fi
       done | sort -u
-      cut -f4 "$tmpd/cols.txt" | tr ':' '\n' | sort -u | grep -vx . | while read -r k; do
+      cut -f4 "$tmpd/cols.txt" | tr ':' '\n' | sort -u | { grep -vx . || true; } | while read -r k; do
         grep -q "^##FORMAT=<ID=$k," <<< "$hdr" && continue
         case $k in
           GT) echo '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">' ;;
