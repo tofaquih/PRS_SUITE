@@ -233,7 +233,7 @@ The paper's OR 1.51 = liability R² about 0.04 (LOG Round 50). Simulation settin
 
 ## Tool: covered regions from FASTQ (`tools/fastq_coverage_bed.sh`, separate, no PRS)
 
-Not part of the PRS. `fastq_coverage_bed.sh NAME BUILD R1 R2 [THREADS]`: R1 and R2 of one person → `data/exomebeds/NAME.bed.gz` (regions with depth ≥ 10; work files in `data/exomebeds/work/NAME/`), with bwa mem, samtools fixmate/sort/markdup, bcftools mpileup/call --gvcf per chromosome 1–22 and bcftools query `FMT/DP>=10`. The same BED the pipeline writes for reads input, without running the PRS. Usage in the script's header.
+Not part of the PRS. `fastq_coverage_bed.sh NAME BUILD R1 [R2]` (threads: `-e THREADS=N`, default 4): one FASTQ (single-end) or R1 and R2 (paired) of one person → `data/exomebeds/NAME.bed.gz` (regions with depth ≥ 10; work files in `data/exomebeds/work/NAME/`), with bwa mem, samtools fixmate/sort/markdup, bcftools mpileup/call --gvcf per chromosome 1–22 and bcftools query `FMT/DP>=10`. The same BED the pipeline writes for reads input, without running the PRS. Usage in the script's header.
 
 ## Future: GPU calling with NVIDIA Parabricks
 

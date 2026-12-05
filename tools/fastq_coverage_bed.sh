@@ -2,7 +2,7 @@
 # Covered regions of one person's FASTQ reads, as a BED file. Separate script: it does
 # not run the PRS pipeline (Round 76, user request). Standard tools only:
 #   bwa mem | samtools fixmate -m | samtools sort
-#                                        align R1/R2 to the genome (as the pipeline's 02)
+#                                        align the reads (R1 alone: single-end; R1 R2: paired)
 #   samtools markdup, samtools index     mark duplicates (not counted in the depth)
 #   bcftools mpileup --gvcf | bcftools call --gvcf
 #                                        per chromosome 1-22 (THREADS at a time):
@@ -14,32 +14,32 @@
 # Usage (in the image, from the host):
 #   docker run --rm -v $HOME/prs_test/data:/app/data -v $HOME/prs_test/reference:/app/reference \
 #     -v $HOME/prs_test/tools:/app/tools prs_estimate \
-#     bash /app/tools/fastq_coverage_bed.sh NAME BUILD R1.fastq.gz R2.fastq.gz [THREADS]
+#     bash /app/tools/fastq_coverage_bed.sh NAME BUILD R1.fastq.gz [R2.fastq.gz]
 #   NAME     the output name (letters, digits, _ . -)
 #   BUILD    GRCh38 (hg38.fa, has a bwa index) or GRCh37
-#   R1, R2   the FASTQ files, as paths in the container (/app/data/...)
-#   THREADS  default 4
-# Settings (-e NAME=VALUE): MIN_DP (10), MIN_MAPQ (20), MIN_BASEQ (20)
+#   R1 [R2]  one FASTQ file (single-end) or two (paired), as paths in the container (/app/data/...)
+# Settings (-e NAME=VALUE): THREADS (4), MIN_DP (10), MIN_MAPQ (20), MIN_BASEQ (20)
 # Writes:
 #   data/exomebeds/NAME.bed.gz     the covered regions (chromosome names as the FASTA)
 #   data/exomebeds/work/NAME/      aligned.bam (+ .bai), person.g.vcf.gz (+ .tbi), logs;
 #                                  several GB, delete when done
 # A step already done (its output there) is not redone.
 set -euo pipefail
-(( $# >= 4 )) || { sed -n '2,30p' "$0"; exit 1; }
-name=$1; build=$2; r1=$3; r2=$4; threads=${5:-4}
+(( $# == 3 || $# == 4 )) || { sed -n '2,30p' "$0"; exit 1; }
+name=$1; build=$2; shift 2
 [[ $name =~ ^[A-Za-z0-9_.-]+$ && $name != . && $name != .. ]] || { echo "NAME: letters, digits, _ . - only" >&2; exit 1; }
+threads=${THREADS:-4}
 source /app/pipeline/config.sh
 beds="$APP_DIR/data/exomebeds"; out="$beds/work/$name"
 : "${MIN_DP:=10}" "${MIN_MAPQ:=20}" "${MIN_BASEQ:=20}"
 case $build in GRCh38) fasta=$FASTA_GRCh38 ;; GRCh37) fasta=$FASTA_GRCh37 ;; *) echo "BUILD must be GRCh38 or GRCh37" >&2; exit 1 ;; esac
-for f in "$fasta.fai" "$fasta.bwt" "$r1" "$r2"; do [[ -s $f ]] || { echo "missing: $f" >&2; exit 1; }; done
+for f in "$fasta.fai" "$fasta.bwt" "$@"; do [[ -s $f ]] || { echo "missing: $f" >&2; exit 1; }; done
 mkdir -p "$out"
 say() { echo "[$(date '+%F %T')] $*" >&2; }
 
 if [[ ! -s $out/aligned.bam.bai ]]; then
-  say "aligning to $build with bwa mem ($threads threads)"
-  bwa mem -t "$threads" -R '@RG\tID:person\tSM:person' "$fasta" "$r1" "$r2" 2> "$out/bwa.log" \
+  say "aligning $# FASTQ file(s) to $build with bwa mem ($threads threads)"
+  bwa mem -t "$threads" -R '@RG\tID:person\tSM:person' "$fasta" "$@" 2> "$out/bwa.log" \
     | samtools fixmate -m - - \
     | samtools sort -@ "$threads" -o "$out/sorted.bam" -
   samtools markdup -@ "$threads" "$out/sorted.bam" "$out/aligned.bam" 2> "$out/markdup.log"
