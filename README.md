@@ -230,7 +230,7 @@ The paper's OR 1.51 = liability R² about 0.04 (LOG Round 50). Simulation settin
 
 ## Tool: covered regions from FASTQ (`tools/fastq_coverage_bed.sh`, outside the pipeline)
 
-For an exome VCF whose capture BED is unknown: the person's own FASTQ reads are aligned (02_align_fastq.sh) and the positions of chromosomes 1–22 with depth ≥ `MIN_DEPTH` (10) are joined into regions (gaps ≤ `MERGE_GAP` 30 bp joined, regions < `MIN_LEN` 20 bp dropped). The BED is then used as `CAPTURE_BED` for the VCF (the BED must be on the VCF's build). Writes `covered.bed`, `covered.nochr.bed` (without "chr"), `covered_summary.txt` and `aligned.bam`. Run it in the image with `tools/` mounted; usage in the script's header.
+For an exome VCF whose capture BED is unknown: run the person's FASTQ through the pipeline once, then take the regions its whole-genome gVCF covers with depth ≥ 10 (`bcftools query -i 'FMT/DP>=10' -f '%CHROM\t%POS0\t%END\n'`) as the VCF's `CAPTURE_BED`. Writes the BED and a copy without "chr". Usage in the script's header.
 
 ## Future: GPU calling with NVIDIA Parabricks
 
