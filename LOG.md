@@ -580,3 +580,8 @@ User: the CRAM to gVCF step takes very long. Decided: keep the whole-genome gVCF
 - run_case_v2.sh: optional THREADS column (1-256); the optional columns LABEL, METHODS, THREADS can come in any order (METHODS by its names, THREADS by being a number); a label cannot be only digits. -e THREADS=N on the command applies to jobs without the column.
 - README: future GPU calling (NVIDIA Parabricks), its requirements, and why its calls differ.
 - Tests (139 pass): the toy BAM's gVCF in 32 pieces, 3 at a time = one piece per chromosome (same variant records, same 0/0 positions, no overlap, same genotypes at the sites); GVCF_PIECE_MB=0 stops; jobs.txt columns checked with a stand-in docker.
+
+## Round 76 (2026-12-05): covered regions from FASTQ as an exome BED
+User: case004 is an exome VCF (161,759 variant records, no 0/0, two FASTQ files of 2.4 GB) with no capture BED and no kit named in the header; make a separate script, outside the pipeline, that finds the regions its FASTQ covers, to use as the VCF's CAPTURE_BED (test).
+- tools/fastq_coverage_bed.sh OUT_DIR BUILD FASTQ...: aligns with 02_align_fastq.sh (reused when aligned.bam.bai exists), samtools depth on chromosomes 1-22 (mapping quality >= 20, base quality >= 20, duplicates and secondary reads not counted), positions with depth >= MIN_DEPTH (10, as MIN_DP) joined into regions (MERGE_GAP 30 bp, MIN_LEN 20 bp). Writes covered.bed, covered.nochr.bed, covered_summary.txt (regions, bases covered, mean depth), aligned.bam.
+- Checked on the toy FASTQ: depth >= 3 covers both toy chromosomes in one region each; depth >= 33 gives 507 regions; the alignment is reused on the second run.

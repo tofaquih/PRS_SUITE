@@ -228,6 +228,10 @@ The paper's OR 1.51 = liability R² about 0.04 (LOG Round 50). Simulation settin
 
 `THREADS = nproc`; Beagle-dropped score variants added back; plink2 projection with `no-mean-imputation variance-standardize`; band cutoff ties → more extreme band; rank = % strictly lower, SD with n−1; fill skips positions with other alleles; FASTQ read group / sample name "person" (Round 63; was the file name), duplicates marked; BAM calls need no minimum depth; lift does not complement `hm_inferOtherAllele`; reference records searched ±250 bp around each indel score variant (SNPs: exact position) before normalising.
 
+## Tool: covered regions from FASTQ (`tools/fastq_coverage_bed.sh`, outside the pipeline)
+
+For an exome VCF whose capture BED is unknown: the person's own FASTQ reads are aligned (02_align_fastq.sh) and the positions of chromosomes 1–22 with depth ≥ `MIN_DEPTH` (10) are joined into regions (gaps ≤ `MERGE_GAP` 30 bp joined, regions < `MIN_LEN` 20 bp dropped). The BED is then used as `CAPTURE_BED` for the VCF (the BED must be on the VCF's build). Writes `covered.bed`, `covered.nochr.bed` (without "chr"), `covered_summary.txt` and `aligned.bam`. Run it in the image with `tools/` mounted; usage in the script's header.
+
 ## Future: GPU calling with NVIDIA Parabricks
 
 The whole-genome gVCF from BAM/CRAM/FASTQ is the slowest step, and samtools/bcftools run on the CPU only. NVIDIA Parabricks (free) runs GATK HaplotypeCaller or DeepVariant on the GPU, with gVCF output, many times faster. Needs: an NVIDIA GPU with at least 16 GB memory, the NVIDIA container toolkit in WSL2/Docker, and its image (~10 GB). It is a different caller (HaplotypeCaller re-assembles each region's haplotypes; DeepVariant uses a neural network), so genotypes differ at low depth, indels and repeats: before switching, call one person both ways and compare the genotypes at the score sites and the PRS results.
