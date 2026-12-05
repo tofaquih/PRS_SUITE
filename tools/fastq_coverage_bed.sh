@@ -10,20 +10,27 @@
 #   bcftools concat                      the chromosomes joined
 #   bcftools query -i 'FMT/DP>=MIN_DP'   the records with depth >= MIN_DP as BED
 #
+# Not part of the PRS: it uses no case, PRS or results folder.
 # Usage (in the image, from the host):
 #   docker run --rm -v $HOME/prs_test/data:/app/data -v $HOME/prs_test/reference:/app/reference \
 #     -v $HOME/prs_test/tools:/app/tools prs_estimate \
-#     bash /app/tools/fastq_coverage_bed.sh OUT_DIR BUILD R1.fastq.gz R2.fastq.gz [THREADS]
+#     bash /app/tools/fastq_coverage_bed.sh NAME BUILD R1.fastq.gz R2.fastq.gz [THREADS]
+#   NAME     the output name (letters, digits, _ . -)
 #   BUILD    GRCh38 (hg38.fa, has a bwa index) or GRCh37
+#   R1, R2   the FASTQ files, as paths in the container (/app/data/...)
 #   THREADS  default 4
 # Settings (-e NAME=VALUE): MIN_DP (10), MIN_MAPQ (20), MIN_BASEQ (20)
-# Writes into OUT_DIR: covered_regions.bed.gz (chromosome names as the FASTA),
-#   person.g.vcf.gz (+ .tbi), aligned.bam (+ .bai; several GB, delete when done).
+# Writes:
+#   data/exomebeds/NAME.bed.gz     the covered regions (chromosome names as the FASTA)
+#   data/exomebeds/work/NAME/      aligned.bam (+ .bai), person.g.vcf.gz (+ .tbi), logs;
+#                                  several GB, delete when done
 # A step already done (its output there) is not redone.
 set -euo pipefail
-(( $# >= 4 )) || { sed -n '2,22p' "$0"; exit 1; }
-out=$1; build=$2; r1=$3; r2=$4; threads=${5:-4}
+(( $# >= 4 )) || { sed -n '2,30p' "$0"; exit 1; }
+name=$1; build=$2; r1=$3; r2=$4; threads=${5:-4}
+[[ $name =~ ^[A-Za-z0-9_.-]+$ && $name != . && $name != .. ]] || { echo "NAME: letters, digits, _ . - only" >&2; exit 1; }
 source /app/pipeline/config.sh
+beds="$APP_DIR/data/exomebeds"; out="$beds/work/$name"
 : "${MIN_DP:=10}" "${MIN_MAPQ:=20}" "${MIN_BASEQ:=20}"
 case $build in GRCh38) fasta=$FASTA_GRCh38 ;; GRCh37) fasta=$FASTA_GRCh37 ;; *) echo "BUILD must be GRCh38 or GRCh37" >&2; exit 1 ;; esac
 for f in "$fasta.fai" "$fasta.bwt" "$r1" "$r2"; do [[ -s $f ]] || { echo "missing: $f" >&2; exit 1; }; done
@@ -53,5 +60,6 @@ if [[ ! -s $out/person.g.vcf.gz.tbi ]]; then
 fi
 
 say "covered regions: gVCF records with depth >= $MIN_DP"
-bcftools query -i "FMT/DP>=$MIN_DP" -f '%CHROM\t%POS0\t%END\n' "$out/person.g.vcf.gz" | bgzip > "$out/covered_regions.bed.gz"
-say "wrote $out/covered_regions.bed.gz: $(zcat "$out/covered_regions.bed.gz" | wc -l) regions, $(zcat "$out/covered_regions.bed.gz" | awk '{s += $3 - $2} END {printf "%.1f", s / 1e6}') Mb"
+bed="$beds/$name.bed.gz"
+bcftools query -i "FMT/DP>=$MIN_DP" -f '%CHROM\t%POS0\t%END\n' "$out/person.g.vcf.gz" | bgzip > "$bed"
+say "wrote $bed: $(zcat "$bed" | wc -l) regions, $(zcat "$bed" | awk '{s += $3 - $2} END {printf "%.1f", s / 1e6}') Mb"
