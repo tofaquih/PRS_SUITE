@@ -606,3 +606,8 @@ User: case004 is an exome VCF (161,759 variant records, no 0/0, two FASTQ files 
 - case004: CAPTURE_BED=ENIGMA_regions.bed.gz (bgzipped) stopped in fill_hom_ref.py: 12 read the BED with awk as plain text, so capture.bed was binary and bcftools view -T failed (exit 255, message hidden).
 - 12_score_prs.sh: the BED is read with zcat -f (plain or gzipped). fill_hom_ref.py: a failing tool's own message is shown before the stop.
 - Test: the capture test with the BED bgzipped gives the same capture.bed and genotypes. 146 PASS.
+
+## Round 80: match rate counts genotypes only
+- User: the match rate counts only variants used with a called genotype. A ./. (scored from the allele frequency) no longer counts: case004's FASTQ had 10,385 used but 9,905 of them ./., so it passed at 99.5% while the same person's exome VCF stopped.
+- 12_score_prs.sh: used_with_genotype = used - used_missing_genotype_scored_from_frequency; match_rate = used_with_genotype / weight-file variants. Messages say "N of M score variants with a genotype".
+- Test: missing1 (one ./. among 106 used) gives 105 of 364. 147 PASS.

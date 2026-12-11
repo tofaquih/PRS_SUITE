@@ -224,8 +224,8 @@ def main():
                      "sites too, so the PCs and the PC adjustment are biased.")
     warn = float(os.environ.get("MATCH_WARN", "0.75"))
     if counts.get("match_rate") is not None and counts["match_rate"] < warn:
-        notes.append(f"Match rate {100 * counts['match_rate']:.1f}% ({counts['used']} of "
-                     f"{counts['weight_file_variants']} score variants) is below {100 * warn:.0f}%: "
+        notes.append(f"Match rate {100 * counts['match_rate']:.1f}% ({counts['used_with_genotype']} of "
+                     f"{counts['weight_file_variants']} score variants with a genotype) is below {100 * warn:.0f}%: "
                      "the score misses many of its variants.")
     qc = json.load(open(a.qc)) if a.qc and os.path.exists(a.qc) else None
     for f in (qc or {}).get("flags", []):

@@ -518,13 +518,13 @@ prs plink38
 # below MATCH_WARN 0.75 a note in the results; below MATCH_STOP the run stops
 if python3 -c 'import json, sys
 r = json.load(open(sys.argv[1]))
-sys.exit(not any(n.startswith("Match rate 29.1% (106 of 364 score variants) is below 75%") for n in r["notes"]))' \
+sys.exit(not any(n.startswith("Match rate 29.1% (106 of 364 score variants with a genotype) is below 75%") for n in r["notes"]))' \
    $R/vcf37/TOY000001/input/prs/prs_result.json && grep -q "WARNING: match rate 29.1%" $T/prs_vcf37.log; then
   echo "PASS match  warning below MATCH_WARN (note in prs_result.json and log)"
 else
   echo "FAIL match  no match-rate warning"; fail=1
 fi
-expect_stop match_stop "match rate 29.1% (106 of 364 score variants) is below MATCH_STOP (0.5): run stopped" \
+expect_stop match_stop "match rate 29.1% (106 of 364 score variants with a genotype) is below MATCH_STOP (0.5): run stopped" \
   env MATCH_STOP=0.5 RUN_TAG=mstop bash $P/12_score_prs.sh vcf37 input
 
 # variants-only input: the GRCh38 array person without any 0/0, plus one record
@@ -698,6 +698,17 @@ open(out, "w").write("\n".join([l for l in lines if l.startswith("#")] + body) +
 EOF
 run missing1 -- $X/missing_one.vcf
 prs missing1
+# Round 80: the match rate counts only variants with a genotype: missing1 has one ./.
+# among its 106 used variants -> 105 of 364
+if python3 -c 'import json, sys
+c = json.load(open(sys.argv[1]))
+sys.exit(not (c["used"] == 106 and c["used_missing_genotype_scored_from_frequency"] == 1
+              and c["used_with_genotype"] == 105 and abs(c["match_rate"] - 105 / 364) < 1e-9))' \
+   $W/missing1/TOY000001/input/prs/score_used_counts.json; then
+  echo "PASS match  a ./. does not count in the match rate (105 of 364)"
+else
+  echo "FAIL match  ./. counted in the match rate"; fail=1
+fi
 
 # raw scores: plink2 = PRSice-2 = hand calculation from the true genotypes
 python3 - "$T" "$SHIFT" <<'EOF' || fail=1

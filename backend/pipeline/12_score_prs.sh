@@ -349,9 +349,11 @@ c["weight_abs_total"] = w_total
 c["weight_abs_measured"] = w_used
 c["coverage_weight_W"] = w_used / w_total if w_total > 0 else None
 c["pgscatalog_match_summary"] = list(csv.DictReader(open(f"{o}/match_summary.csv")))
-# match rate (Round 78): used / every variant of the weight file, as PGS Catalog counts
+# match rate (Round 80, user): variants used WITH a called genotype / every variant of
+# the weight file (a ./. scored from the allele frequency does not count)
 c["weight_file_variants"] = len(wt)
-c["match_rate"] = c["used"] / len(wt) if wt else 0.0
+c["used_with_genotype"] = c["used"] - c["used_missing_genotype_scored_from_frequency"]
+c["match_rate"] = c["used_with_genotype"] / len(wt) if wt else 0.0
 json.dump(c, open(f"{o}/score_used_counts.json", "w"), indent=2)
 print(f"score variants: used {c['used']} of {c['usable']} (pgscatalog-match)", file=sys.stderr)
 EOF
@@ -359,11 +361,11 @@ EOF
 read -r m_txt m_used m_all m_level < <(python3 -c 'import json, sys
 c = json.load(open(sys.argv[1])); r = c["match_rate"]
 lev = "stop" if r < float(sys.argv[2]) else "warn" if r < float(sys.argv[3]) else "ok"
-print(f"{100 * r:.1f}%", c["used"], c["weight_file_variants"], lev)' "$out/score_used_counts.json" "$MATCH_STOP" "$MATCH_WARN")
+print(f"{100 * r:.1f}%", c["used_with_genotype"], c["weight_file_variants"], lev)' "$out/score_used_counts.json" "$MATCH_STOP" "$MATCH_WARN")
 if [[ $m_level == stop ]]; then
-  die "match rate $m_txt ($m_used of $m_all score variants) is below MATCH_STOP ($MATCH_STOP): run stopped"
+  die "match rate $m_txt ($m_used of $m_all score variants with a genotype) is below MATCH_STOP ($MATCH_STOP): run stopped"
 elif [[ $m_level == warn ]]; then
-  log "WARNING: match rate $m_txt ($m_used of $m_all score variants) is below MATCH_WARN ($MATCH_WARN)"
+  log "WARNING: match rate $m_txt ($m_used of $m_all score variants with a genotype) is below MATCH_WARN ($MATCH_WARN)"
 fi
 
 # 6. raw scores, per set, with both tools
