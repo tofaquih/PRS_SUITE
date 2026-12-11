@@ -217,8 +217,9 @@ short_vcf() {  # short_vcf IN OUT: the VCF without variants whose alleles are lo
 oc=26; [[ -n $(chr_prefix "$fasta") ]] && oc=chrM     # chromosome names as in the FASTA
 capkey=""; capbed=()
 if [[ -n $capture ]]; then   # capture regions with the FASTA's chromosome names
-  awk -v p="$(chr_prefix "$fasta")" 'BEGIN {FS = OFS = "\t"} /^(#|track|browser)/ {next} {sub(/^chr/, "", $1); $1 = p $1; print}' \
-    "$capture" > "$out/capture.bed"
+  # plain or gzipped/bgzipped BED (zcat -f reads both, Round 79)
+  zcat -f "$capture" | awk -v p="$(chr_prefix "$fasta")" 'BEGIN {FS = OFS = "\t"} /^(#|track|browser)/ {next} {sub(/^chr/, "", $1); $1 = p $1; print}' \
+    > "$out/capture.bed"
   capbed=("$out/capture.bed"); capkey="_cap$(md5sum < "$out/capture.bed" | cut -c1-8)"
 fi
 

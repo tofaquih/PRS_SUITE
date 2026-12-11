@@ -601,3 +601,8 @@ User: case004 is an exome VCF (161,759 variant records, no 0/0, two FASTQ files 
 - PGS Catalog's rule (pgscatalog-matchmerge, filter.py): match rate = rows of the score file with a kept best match / all rows; the score fails below min_overlap (0.75). Matching reads only the target variant list (read_pvar: CHROM POS REF ALT ID), not genotypes.
 - 12_score_prs.sh: match_rate = used / every weight-file variant, in score_used_counts.json (match_rate, weight_file_variants). Below MATCH_STOP (config.sh, 0.5): stops with "match rate X% (N of M score variants) is below MATCH_STOP (0.5): run stopped". Below MATCH_WARN (0.75): WARNING line in the log, and score_percentiles.py adds a note to prs_result.json (shown on the page).
 - Tests: the toy score matches 29.1% (106 of 364), so the tests run with MATCH_STOP=0; new tests check the warning note and the stop with MATCH_STOP=0.5. 144 PASS.
+
+## Round 79: CAPTURE_BED as .bed.gz
+- case004: CAPTURE_BED=ENIGMA_regions.bed.gz (bgzipped) stopped in fill_hom_ref.py: 12 read the BED with awk as plain text, so capture.bed was binary and bcftools view -T failed (exit 255, message hidden).
+- 12_score_prs.sh: the BED is read with zcat -f (plain or gzipped). fill_hom_ref.py: a failing tool's own message is shown before the stop.
+- Test: the capture test with the BED bgzipped gives the same capture.bed and genotypes. 146 PASS.

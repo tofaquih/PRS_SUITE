@@ -78,8 +78,10 @@ def main(in_vcf, sites_tsv, out_vcf, counts_json, original_vcf=None, capture_bed
         fh.write(header)
         for c, p, ref, alt in fills:
             fh.write(f"{prefix}{c}\t{p}\t.\t{ref}\t{alt}\t.\t.\t.\tGT\t0/0\n")
-    def run(*cmd):
-        subprocess.run(list(cmd), check=True, capture_output=True)
+    def run(*cmd):   # on failure: the tool's own message, then stop (Round 79)
+        r = subprocess.run(list(cmd), capture_output=True, text=True)
+        if r.returncode:
+            sys.exit(f"{cmd[0]} {cmd[1]} failed:\n{r.stderr.strip()[-2000:]}")
     run("bcftools", "sort", "-Oz", "-o", f"{tmp}.gz", tmp)
     run("bcftools", "index", "-f", "-t", f"{tmp}.gz")
     n_filled, n_outside = len(fills), 0

@@ -631,6 +631,17 @@ print(f"{'PASS' if good else 'FAIL'} seq     CAPTURE_BED: filled {fill['filled_0
 sys.exit(0 if good else 1)
 EOF
 
+# Round 79: the same capture regions as a bgzipped BED (.bed.gz): same fill and score
+bgzip -c $T/capture.bed > $T/capture.bed.gz
+prs vonly SEQTYPE_WGS_MIN_VARIANTS=1000000 SEQTYPE_EXOME_MAX_VARIANTS=300000 CAPTURE_BED=$T/capture.bed.gz RUN_TAG=capgz
+if cmp -s $W/vonly/TOY000001/input/prs_fill_cap/capture.bed $W/vonly/TOY000001/input/prs_fill_capgz/capture.bed \
+   && cmp -s <(bcftools query -f '%CHROM %POS [%GT]\n' $W/vonly/TOY000001/input/prs_fill_cap/person_score.vcf.gz) \
+             <(bcftools query -f '%CHROM %POS [%GT]\n' $W/vonly/TOY000001/input/prs_fill_capgz/person_score.vcf.gz); then
+  echo "PASS seq     CAPTURE_BED as .bed.gz: same regions and genotypes as the plain BED"
+else
+  echo "FAIL seq     CAPTURE_BED as .bed.gz"; fail=1
+fi
+
 # a variants-only file that still has ONE 0/0 record (like the case001 VCF):
 # auto does not fill it (prs); FILL_HOM_REF=yes fills it and gives the same score
 # as the 0/0-free file filled with auto
