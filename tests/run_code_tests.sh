@@ -107,6 +107,9 @@ export APP_DIR=$T/app REF_DIR=$T/fx CHROMS="21 22" PRS_ID=TOY000001
 # our methods only (the PGS Catalog method is tested on its own runs below): the main
 # result fitted on ALL, and MID's own fit, so both sets' fits are checked
 export METHODS=FullAdj_Global,MidEastOnlyAdj_MiddleEast
+# the toy score matches 29% of its variants: the match-rate stop (Round 78) is off here,
+# and tested on its own below with the default MATCH_STOP 0.5
+export MATCH_STOP=0
 # toy files are tiny: count every variants-only toy file as WGS unless its header says
 # exome (the WGS/exome check has its own tests below with the real thresholds)
 export SEQTYPE_WGS_MIN_VARIANTS=1 SEQTYPE_EXOME_MAX_VARIANTS=0
@@ -511,6 +514,18 @@ prs() {   # prs CASE [VAR=VALUE ...]
 }
 prs vcf37
 prs plink38
+# Round 78: match rate = used / every weight-file variant (toy: 106 of 364 = 29.1%):
+# below MATCH_WARN 0.75 a note in the results; below MATCH_STOP the run stops
+if python3 -c 'import json, sys
+r = json.load(open(sys.argv[1]))
+sys.exit(not any(n.startswith("Match rate 29.1% (106 of 364 score variants) is below 75%") for n in r["notes"]))' \
+   $R/vcf37/TOY000001/input/prs/prs_result.json && grep -q "WARNING: match rate 29.1%" $T/prs_vcf37.log; then
+  echo "PASS match  warning below MATCH_WARN (note in prs_result.json and log)"
+else
+  echo "FAIL match  no match-rate warning"; fail=1
+fi
+expect_stop match_stop "match rate 29.1% (106 of 364 score variants) is below MATCH_STOP (0.5): run stopped" \
+  env MATCH_STOP=0.5 RUN_TAG=mstop bash $P/12_score_prs.sh vcf37 input
 
 # variants-only input: the GRCh38 array person without any 0/0, plus one record
 # at a score site with a REF that does not match the genome (cleaning removes it;

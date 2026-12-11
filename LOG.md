@@ -595,3 +595,9 @@ User: case004 is an exome VCF (161,759 variant records, no 0/0, two FASTQ files 
 - case004's VCF has only ##fileformat and #CHROM: no ##contig, ##FILTER, ##INFO or ##FORMAT lines. Reading it as text works (warnings), but writing BCF (07, genotype_qc) stopped: "Tag not defined in header".
 - 05_merge_vcfs.sh: when an input VCF has no ##contig or no ##FORMAT lines, the missing lines for the chromosomes, FILTERs, INFO and FORMAT tags used in its records are added (bcftools reheader -h). GT, DP, GQ, AD, PL and INFO/END get their VCF-spec types; other tags Number=. Type=String (INFO without a value: Flag). The log says how many lines were added.
 - Test: the toy VCF cut to ##fileformat + #CHROM gives the same genotypes as the full file.
+
+## Round 78: match-rate rule for our method
+- User: PGS Catalog's 75% rule as a warning in our pipeline, a stop below 50%.
+- PGS Catalog's rule (pgscatalog-matchmerge, filter.py): match rate = rows of the score file with a kept best match / all rows; the score fails below min_overlap (0.75). Matching reads only the target variant list (read_pvar: CHROM POS REF ALT ID), not genotypes.
+- 12_score_prs.sh: match_rate = used / every weight-file variant, in score_used_counts.json (match_rate, weight_file_variants). Below MATCH_STOP (config.sh, 0.5): stops with "match rate X% (N of M score variants) is below MATCH_STOP (0.5): run stopped". Below MATCH_WARN (0.75): WARNING line in the log, and score_percentiles.py adds a note to prs_result.json (shown on the page).
+- Tests: the toy score matches 29.1% (106 of 364), so the tests run with MATCH_STOP=0; new tests check the warning note and the stop with MATCH_STOP=0.5. 144 PASS.

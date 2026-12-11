@@ -105,6 +105,11 @@ export COL_CHR COL_POS COL_EFFECT COL_OTHER COL_WEIGHT
 export PGSC_BIN   # read by prepare_score_sites.py (pgscatalog-format)
 : "${FRAPOSA_BIN:=/opt/conda/envs/fraposa/bin}"
 : "${PGSC_MIN_OVERLAP:=0.75}"
+# our method's match rate (Round 78): score variants used / all variants of the weight
+# file (the count PGS Catalog uses for PGSC_MIN_OVERLAP). Below MATCH_WARN: a warning in
+# the results and on the page; below MATCH_STOP: the run stops.
+: "${MATCH_WARN:=0.75}"; export MATCH_WARN   # read by score_percentiles.py
+: "${MATCH_STOP:=0.5}"
 : "${PCA_GENO:=0.1}"
 : "${PCA_MIND:=0.1}"
 : "${PCA_MAF:=0.05}"
