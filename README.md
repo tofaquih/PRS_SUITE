@@ -117,11 +117,11 @@ docker run -d --name prs_web -p 127.0.0.1:8000:8000 \
 ```
 Pick the case and the **method** (buttons; only methods that were run are shown): ALL · all (default), PGS Catalog (empirical, closest population), MID · all, then ALL/MID · own and · none. Rows: one per scored input and run, with the variants used / usable and the 0/0 fill count for that method, z, percentile, band, plink2 = PRSice-2. Click a row for its tile: the method's reference distribution with the person's z (rank percentile on the "rank" button), every method's result for that input (click one to switch), and the variants table (ours and the PGS Catalog method side by side: used, A/T–C/G used, scored from frequency, not in the file, not in the reference panel, A/T–C/G left out, multiallelic/duplicate, filled 0/0). Sample QC flags show above the plot, the QC numbers and inferred sex under Details. The page has no login: the port is opened on this computer only (127.0.0.1). The page needs no image rebuild (backend/web is mounted). Stop it with `docker rm -f prs_web`.
 
-Share one case's page as a single HTML file (Round 81): it opens in any browser without the app or the network and stays interactive. It holds the person's genetic results: send it only to people who may see them.
+Share the page as a single HTML file (Round 81): it opens in any browser without the app or the network and stays interactive (case list, rows, methods, figures). It holds the people's genetic results: send it only to people who may see them.
 ```
-docker run --rm -v $HOME/prs_estimate/data:/app/data -v $HOME/prs_estimate/backend/web:/app/web prs_estimate python3 /app/web/export_case_html.py case001
+docker run --rm -v $HOME/prs_estimate/data:/app/data -v $HOME/prs_estimate/backend/web:/app/web prs_estimate python3 /app/web/export_case_html.py
 ```
-Writes `data/exports/case001.html`.
+Every case → `data/exports/all_cases.html`. Only some cases: add their names (`... export_case_html.py case001 case004` → `data/exports/case001_case004.html`).
 
 Terminal version:
 ```
