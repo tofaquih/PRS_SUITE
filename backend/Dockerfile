@@ -12,10 +12,10 @@ RUN --mount=type=cache,target=/opt/conda/pkgs \
 
 # Vendor binaries are checked against known SHA-256 sums (Round 71), so a wrong or
 # changed file stops the build. PRSice-2 2.3.5 (PRSice_linux.zip from the GitHub release).
-# Beagle: set BEAGLE_SHA256 to the sum of the jar you downloaded (sha256sum vendor/beagle.27Feb25.75f.jar)
-# and keep it here; the build stops while it is empty.
+# Beagle 27Feb25.75f: the sum of vendor/beagle.27Feb25.75f.jar (sha256sum); another jar
+# needs its own sum here, or the build stops.
 ARG PRSICE_SHA256=81f7b40c5e096ef2ed60e872ea40d808990c0c474b1a6a0d19000609339fd8a1
-ARG BEAGLE_SHA256=
+ARG BEAGLE_SHA256=7319f4af9638be05c18dcc1bfb8fb41a58a09293507ebf0d54617d0e40df5a70
 COPY vendor/PRSice_linux/PRSice_linux /opt/prsice/
 COPY vendor/beagle.27Feb25.75f.jar /opt/beagle/beagle.jar
 RUN test -n "$BEAGLE_SHA256" || { echo "set BEAGLE_SHA256 (sha256sum vendor/beagle.27Feb25.75f.jar)" >&2; exit 1; } \

@@ -617,3 +617,6 @@ User: case004 is an exome VCF (161,759 variant records, no 0/0, two FASTQ files 
 - backend/web/export_case_html.py CASE: the app's own functions (cases, case_runs, refscores, pgscref) give the same data the app serves; it is written into a copy of index.html as window.PRS_EMBED (keyed by URL, "</" escaped) -> data/exports/CASE.html. index.html: getJSON reads PRS_EMBED when present, else fetches as before.
 - Checked (Playwright): the exported toy case opens from file:// with no network request and no error; every row and the PGS Catalog tile draw their figures. The live app still loads.
 - User: not one case only. No argument now exports every case (with the case list) to data/exports/all_cases.html; case names given -> only those (CASE_CASE.html). Checked: the 10 toy cases, every row of each draws its figure, no network request, no error.
+
+## Round 82: Beagle checksum in the Dockerfile
+- BEAGLE_SHA256 was empty in the repository (each copy set it locally), so a fresh pull of main could not build. Set to the sum of beagle.27Feb25.75f.jar (user): 7319f4af9638be05c18dcc1bfb8fb41a58a09293507ebf0d54617d0e40df5a70.
