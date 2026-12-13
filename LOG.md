@@ -611,3 +611,8 @@ User: case004 is an exome VCF (161,759 variant records, no 0/0, two FASTQ files 
 - User: the match rate counts only variants used with a called genotype. A ./. (scored from the allele frequency) no longer counts: case004's FASTQ had 10,385 used but 9,905 of them ./., so it passed at 99.5% while the same person's exome VCF stopped.
 - 12_score_prs.sh: used_with_genotype = used - used_missing_genotype_scored_from_frequency; match_rate = used_with_genotype / weight-file variants. Messages say "N of M score variants with a genotype".
 - Test: missing1 (one ./. among 106 used) gives 105 of 364. 147 PASS.
+
+## Round 81: share a case's page as one HTML file
+- User: share the web page. index.html loads its data from the app (/api/...), so a saved copy is empty.
+- backend/web/export_case_html.py CASE: the app's own functions (cases, case_runs, refscores, pgscref) give the same data the app serves; it is written into a copy of index.html as window.PRS_EMBED (keyed by URL, "</" escaped) -> data/exports/CASE.html. index.html: getJSON reads PRS_EMBED when present, else fetches as before.
+- Checked (Playwright): the exported toy case opens from file:// with no network request and no error; every row and the PGS Catalog tile draw their figures. The live app still loads.

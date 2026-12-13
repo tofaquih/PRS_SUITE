@@ -130,7 +130,11 @@ const runName = (r) => {
   const tag = s.replace(/^_(fill|nofill)/, "").replace(/^_/, "");
   return base + (tag ? ` · ${tag}` : "");
 };
-async function getJSON(url) { const r = await fetch(url); if (!r.ok) throw new Error(url + ": " + r.status); return r.json(); }
+// an exported page (export_case_html.py) carries its data in window.PRS_EMBED, keyed by URL
+async function getJSON(url) {
+  if (window.PRS_EMBED) { if (url in window.PRS_EMBED) return window.PRS_EMBED[url]; throw new Error(url + ": not in this file"); }
+  const r = await fetch(url); if (!r.ok) throw new Error(url + ": " + r.status); return r.json();
+}
 const curRow = () => state.rows.find((r) => r.key === state.key);
 
 // ---- one method's result for one run (null when that method was not run) ----
