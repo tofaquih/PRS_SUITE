@@ -620,3 +620,9 @@ User: case004 is an exome VCF (161,759 variant records, no 0/0, two FASTQ files 
 
 ## Round 82: Beagle checksum in the Dockerfile
 - BEAGLE_SHA256 was empty in the repository (each copy set it locally), so a fresh pull of main could not build. Set to the sum of beagle.27Feb25.75f.jar (user): 7319f4af9638be05c18dcc1bfb8fb41a58a09293507ebf0d54617d0e40df5a70.
+
+## Round 83: PGS Catalog result visible in the table and in compare_results
+- User: case001's PGS Catalog result (pgsc_fill) was not shown. It was in the data, but the page's table showed only the main method per input (PGSC only as a button after selecting the row), and compare_results.py never read PGS Catalog results.
+- index.html: one table line per method that was run, PGS Catalog included, main method first (Method column); a line opens its own method's figure.
+- compare_results.py: a PGSC_EMP_NearestPop line under plink2 for each run that has a pgsc folder with the same suffix (z, percentile, band, nearest population, W and weighted z/rank).
+- Checked on the toy results (page via Playwright, compare on a fill run); 147 tests pass.

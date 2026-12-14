@@ -14,6 +14,37 @@ from pathlib import Path
 ROOT = Path(os.environ.get("RESULTS_ROOT", "/app/data/results"))
 
 
+def num(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def band(p):   # the page's bands: very low <= 10, low <= 20, normal < 80, high < 90, very high
+    return "–" if p is None else "very low" if p <= 10 else "low" if p <= 20 else "normal" if p < 80 else "high" if p < 90 else "very high"
+
+
+def pgsc_line(f):
+    """The PGS Catalog method's result of the same run (pgscSUFFIX next to prsSUFFIX, Round 83):
+    z and percentile in the person's nearest population (plink2 score)."""
+    d = f.parents[1] / ("pgsc" + f.parent.name[3:])
+    try:
+        r = json.load(open(d / "pgsc_result.json"))
+    except (OSError, ValueError):
+        return
+    if not r.get("person"):
+        return
+    p = r["person"][0]
+    z, pct = num(p.get("Z_MostSimilarPop")), num(p.get("percentile_MostSimilarPop"))
+    cw = p.get("coverage_weighted") or {}
+    w = (f"{cw['W']:>5.3f} {cw['z']:>+6.2f} {cw['percentile_rank']:>7.1f}" if cw.get("W") is not None else "")
+    pop = (r.get("most_similar_population") or [{}])[0].get("MostSimilarPop", "?")
+    print(f"  {f.parents[1].name + '/' + d.name:22} {'PGSC_EMP_NearestPop':26} {'':>8} "
+          f"{num(p.get('SUM')) or 0:>11.3e} {z if z is not None else float('nan'):>+6.2f} {'':>6} "
+          f"{pct if pct is not None else float('nan'):>8.1f} {band(pct) + ' (' + pop + ')':>22} {w}")
+
+
 def main(case, prs=None):
     files = sorted((ROOT / case).glob(f"{prs or '*'}/*/*/prs_result.json"))
     if not files:
@@ -40,6 +71,8 @@ def main(case, prs=None):
                     print(f"  {f.parents[1].name + '/' + f.parent.name:22} {m:26} {r['variants']['used']:>8} "
                           f"{x['person_raw_score']:>11.3e} {x['z']:>+6.2f} {x['percentile_z']:>6.1f} "
                           f"{x['percentile_rank']:>8.1f} {bands:>22} {w}")
+                if tool == "plink2":
+                    pgsc_line(f)
         print("\n  ! = z and rank give different bands; W = weight measured, wt = coverage-weighted")
 
 if __name__ == "__main__":

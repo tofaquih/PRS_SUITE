@@ -28,6 +28,7 @@
   #rows tr { cursor: pointer; }
   #rows tr:hover { background: #eef2f8; }
   #rows tr.shown { background: #e4ebf5; }
+  #rows tr.sub td { border-top: none; }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
   .big { font-size: 15px; font-weight: 600; }
   .badge { display: inline-block; border-radius: 5px; padding: 2px 7px; font-size: 12px; font-weight: 600; }
@@ -84,7 +85,7 @@
   <div class="card" style="overflow-x:auto">
     <div class="card-head"><h2>Scores</h2><div class="meta" id="mainname"></div></div>
     <table>
-      <thead><tr><th>Score</th><th>Trait</th><th class="num">z-score</th><th class="num">Percentile</th><th>Risk group</th>
+      <thead><tr><th>Score</th><th>Trait</th><th>Method</th><th class="num">z-score</th><th class="num">Percentile</th><th>Risk group</th>
         <th class="num" title="Share of the score's total weight that was measured in this individual (1 = every variant)">Weight measured (W)</th>
         <th class="num" title="z-score multiplied by W">Weighted z-score</th><th class="num">Weighted percentile</th><th>Weighted risk group</th>
         <th>Input</th><th title="plink2 and PRSice-2 calculate the same raw score">Tools agree</th></tr></thead>
@@ -169,7 +170,7 @@ $("tool").addEventListener("click", (e) => {
 async function loadCases() {
   const cases = await getJSON("/api/cases");
   $("case").innerHTML = cases.map((c) => `<option>${esc(c)}</option>`).join("");
-  if (!cases.length) { $("rows").innerHTML = `<tr><td colspan="11" class="empty">No results found.</td></tr>`; return; }
+  if (!cases.length) { $("rows").innerHTML = `<tr><td colspan="12" class="empty">No results found.</td></tr>`; return; }
   await loadCase();
 }
 async function loadCase() {
@@ -183,23 +184,29 @@ async function loadCase() {
 $("case").addEventListener("change", loadCase);
 
 function renderRows() {
-  $("mainname").textContent = `Main result: ${longName(METHODS[0])}${state.tool === "prsice2" ? " (PRSice-2)" : ""}; where it was not run, the next method is shown and named. ` +
-    "The weighted columns multiply the z-score by W, the share of the score's weight measured in this individual. Select a row for every method, the figures and the details.";
-  if (!state.rows.length) { $("rows").innerHTML = `<tr><td colspan="11" class="empty">No scored results for this case.</td></tr>`; return; }
+  $("mainname").textContent = `One line per method that was run (Round 83); the first line of each input is the main result: ${longName(METHODS[0])}${state.tool === "prsice2" ? " (PRSice-2)" : ""}. ` +
+    "The weighted columns multiply the z-score by W, the share of the score's weight measured in this individual. Select a line for its figure and details.";
+  if (!state.rows.length) { $("rows").innerHTML = `<tr><td colspan="12" class="empty">No scored results for this case.</td></tr>`; return; }
+  // every method that was run gets its own line (PGS Catalog included), main method first
   $("rows").innerHTML = state.rows.map((r) => {
-    const m = mainOf(r), v = m && view(r, m);
-    const res = v ? `<td class="num big">${f(v.z, 2)}</td><td class="num big">${f(v.pct)}</td><td>${badge(v.band)}${m !== METHODS[0] ? ` <span class="small">(${esc(m.id)})</span>` : ""}</td>
-        <td class="num">${f(v.W, 3)}</td><td class="num big">${f(v.wz, 2)}</td><td class="num big">${f(v.wpct)}</td><td>${badge(v.wband)}</td>`
-      : `<td colspan="7" class="small">no result</td>`;
-    const agree = v?.agree === undefined || v?.agree === null ? "–" : v.agree ? `<span class="ok">✓ yes</span>` : `<span class="bad">✗ NO</span>`;
-    return `<tr class="${r.key === state.key ? "shown" : ""}" data-key="${esc(r.key)}"><td><b>${esc(r.prs)}</b></td><td>${esc(trait(r))}</td>
-      ${res}<td>${esc(r.label)} (${esc(runName(r))})</td><td>${agree}</td></tr>`;
+    const ms = methodsOf(r);
+    if (!ms.length) return `<tr data-key="${esc(r.key)}"><td><b>${esc(r.prs)}</b></td><td>${esc(trait(r))}</td><td colspan="8" class="small">no result</td><td>${esc(r.label)} (${esc(runName(r))})</td><td>–</td></tr>`;
+    return ms.map((m, i) => {
+      const v = view(r, m);
+      const agree = v.agree === undefined || v.agree === null ? "–" : v.agree ? `<span class="ok">✓ yes</span>` : `<span class="bad">✗ NO</span>`;
+      const first = i === 0;
+      return `<tr class="${r.key === state.key ? "shown" : ""}${first ? "" : " sub"}" data-key="${esc(r.key)}" data-m="${esc(m.id)}">
+        <td>${first ? `<b>${esc(r.prs)}</b>` : ""}</td><td>${first ? esc(trait(r)) : ""}</td><td class="small">${esc(m.id)}${first ? " · main" : ""}</td>
+        <td class="num big">${f(v.z, 2)}</td><td class="num big">${f(v.pct)}</td><td>${badge(v.band)}</td>
+        <td class="num">${f(v.W, 3)}</td><td class="num big">${f(v.wz, 2)}</td><td class="num big">${f(v.wpct)}</td><td>${badge(v.wband)}</td>
+        <td>${first ? `${esc(r.label)} (${esc(runName(r))})` : ""}</td><td>${agree}</td></tr>`;
+    }).join("");
   }).join("");
-  $("rows").querySelectorAll("tr[data-key]").forEach((tr) => tr.addEventListener("click", () => select(tr.dataset.key)));
+  $("rows").querySelectorAll("tr[data-key]").forEach((tr) => tr.addEventListener("click", () => select(tr.dataset.key, tr.dataset.m)));
 }
-async function select(key) {
+async function select(key, mid) {
   const row = state.rows.find((r) => r.key === key); if (!row) return;
-  state.key = key; state.open = mainOf(row) ? [mainOf(row).id] : [];
+  state.key = key; state.open = mid ? [mid] : mainOf(row) ? [mainOf(row).id] : [];
   renderRows();
   $("analysis").innerHTML = `<div class="empty">Loading…</div>`;
   await refFor(row);
