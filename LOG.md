@@ -626,3 +626,6 @@ User: case004 is an exome VCF (161,759 variant records, no 0/0, two FASTQ files 
 - index.html: one table line per method that was run, PGS Catalog included, main method first (Method column); a line opens its own method's figure.
 - compare_results.py: a PGSC_EMP_NearestPop line under plink2 for each run that has a pgsc folder with the same suffix (z, percentile, band, nearest population, W and weighted z/rank).
 - Checked on the toy results (page via Playwright, compare on a fill run); 147 tests pass.
+
+## Round 84: table back to the main result only
+- User: the table shows only the main analysis (FullAdj_Global, ranked among all populations), one row per input; Input shows only the label (vcf, bed, ...), with the run added only when one input has several runs. Every method (PGS Catalog included), the fill and the variant counts are under the figure (method buttons, Details) as before. Round 83's per-method table lines removed; the compare_results.py PGS Catalog line stays.
